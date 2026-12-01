@@ -125,13 +125,24 @@ namespace AzLua {
    var card=new CardPanel{Location=new Point(UiStyle.S(16),UiStyle.S(14)),Size=new Size(UiStyle.S(428),UiStyle.S(180))};
    var initial=settings.ManagerHotkey??new TrialHotkey{key=45};
    var enabled=new CheckBox{Text="启用全局快捷键",Checked=settings.ManagerHotkeyEnabled,Left=UiStyle.S(18),Top=UiStyle.S(16),Width=UiStyle.S(300),BackColor=UiStyle.CardBg,ForeColor=UiStyle.TextMain};
-   var key=new TextBox{Left=UiStyle.S(18),Top=UiStyle.S(50),Width=UiStyle.S(390),ReadOnly=true,Text=((Keys)initial.key).ToString(),BackColor=UiStyle.CanvasBg,ForeColor=UiStyle.TextMain,BorderStyle=BorderStyle.FixedSingle};
+   var key=new TextBox{Left=UiStyle.S(18),Top=UiStyle.S(50),Width=UiStyle.S(390),ReadOnly=true,ShortcutsEnabled=false,BackColor=UiStyle.CanvasBg,ForeColor=UiStyle.TextMain,BorderStyle=BorderStyle.FixedSingle};
    int selected=initial.key;
    var ctrl=new CheckBox{Text="Ctrl",Checked=initial.control,Left=UiStyle.S(18),Top=UiStyle.S(90),Width=UiStyle.S(85),BackColor=UiStyle.CardBg};
    var alt=new CheckBox{Text="Alt",Checked=initial.alt,Left=UiStyle.S(112),Top=UiStyle.S(90),Width=UiStyle.S(85),BackColor=UiStyle.CardBg};
    var shift=new CheckBox{Text="Shift",Checked=initial.shift,Left=UiStyle.S(206),Top=UiStyle.S(90),Width=UiStyle.S(90),BackColor=UiStyle.CardBg};
-   key.KeyDown+=(s,e)=>{if(e.KeyCode!=Keys.ControlKey&&e.KeyCode!=Keys.ShiftKey&&e.KeyCode!=Keys.Menu){selected=(int)e.KeyCode;key.Text=e.KeyCode.ToString();ctrl.Checked=e.Control;alt.Checked=e.Alt;shift.Checked=e.Shift;}e.SuppressKeyPress=true;};
-   var message=new Label{Text="点击输入框并按下要使用的按键。",Left=UiStyle.S(18),Top=UiStyle.S(128),Width=UiStyle.S(390),Height=UiStyle.S(40),ForeColor=UiStyle.TextMuted,BackColor=UiStyle.CardBg};
+   Action refreshPreview=()=>{key.Text=new TrialHotkey{key=selected,control=ctrl.Checked,alt=alt.Checked,shift=shift.Checked}.ToString();};
+   refreshPreview();
+   ctrl.CheckedChanged+=(s,e)=>refreshPreview();
+   alt.CheckedChanged+=(s,e)=>refreshPreview();
+   shift.CheckedChanged+=(s,e)=>refreshPreview();
+   key.PreviewKeyDown+=(s,e)=>{e.IsInputKey=true;};
+   key.KeyDown+=(s,e)=>{
+    e.Handled=true;e.SuppressKeyPress=true;
+    if(e.KeyCode==Keys.ControlKey||e.KeyCode==Keys.ShiftKey||e.KeyCode==Keys.Menu||e.KeyCode==Keys.LWin||e.KeyCode==Keys.RWin)return;
+    selected=(int)e.KeyCode;ctrl.Checked=e.Control;alt.Checked=e.Alt;shift.Checked=e.Shift;
+    refreshPreview();
+   };
+   var message=new Label{Text="点击输入框后直接按下单键或 Ctrl / Alt / Shift 组合键，也可手动勾选下方修饰键。",Left=UiStyle.S(18),Top=UiStyle.S(126),Width=UiStyle.S(390),Height=UiStyle.S(42),ForeColor=UiStyle.TextMuted,BackColor=UiStyle.CardBg};
    card.Controls.AddRange(new Control[]{enabled,key,ctrl,alt,shift,message});
    Controls.Add(card);
    var apply=new SoftButton{Text="保存",Left=UiStyle.S(256),Top=UiStyle.S(208),Size=new Size(UiStyle.S(90),UiStyle.S(34)),Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold)};
