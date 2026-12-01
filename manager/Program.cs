@@ -183,6 +183,15 @@ namespace AzLua {
         }
 
         void LaunchGame(){
+            string dir=GetGameDir();
+            bool hasDll=!String.IsNullOrEmpty(dir)&&File.Exists(Path.Combine(dir,"xinput1_4.dll"));
+            bool hasIni=!String.IsNullOrEmpty(dir)&&File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
+            if(!hasDll||!hasIni){
+                string tip="当前处于纯净模式，无法通过管理器直接打开启动器。如需加载 Mod，请先点击「切为注入模式」后再打开启动器。";
+                Report(tip);
+                SoftMessageBox.Show(this,tip,"请先切换为注入模式",SoftMessageKind.Warning);
+                return;
+            }
             if(!File.Exists((store.Config.Launcher??"").Trim())){
                 using(var picker=new OpenFileDialog{Title="选择启动器 EXE",Filter="启动器|*.exe",CheckFileExists=true}){
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;
