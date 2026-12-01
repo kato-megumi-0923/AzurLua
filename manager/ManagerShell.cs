@@ -91,7 +91,7 @@ namespace AzLua {
   }
   internal void ShowManager(){
    if(!exiting&&NeedsElevation(store)&&TryElevation(false))return;
-   if(form.IsDisposed)return;form.TopMost=true;form.Show();if(form.WindowState==FormWindowState.Minimized)form.WindowState=FormWindowState.Normal;
+   if(form.IsDisposed)return;form.TopMost=form.PinTopMost;form.Show();if(form.WindowState==FormWindowState.Minimized)form.WindowState=FormWindowState.Normal;
    Form target=form;foreach(Form owned in form.OwnedForms)if(owned.Visible)target=owned;
    target.BringToFront();target.Activate();
    if(GetForegroundWindow()==target.Handle||SetForegroundWindow(target.Handle))return;

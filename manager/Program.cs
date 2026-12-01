@@ -12,31 +12,48 @@ namespace AzLua {
         internal void SetShellStatus(string text){Report(text);}
         readonly ListView list=new ListView();
         readonly TextBox search=new TextBox(), detail=new TextBox(),game=new TextBox(),launcher=new TextBox();
-        readonly Label status=new Label(),session=new Label();
+        readonly Label status=new Label(),session=new Label(),modeBadge=new Label();
+        Button modeToggle,pinButton;
+        internal bool PinTopMost{get;private set;}
         readonly Timer timer=new Timer();
         List<Mod> mods=new List<Mod>();bool rendering;
         readonly HashSet<string> reloads=new HashSet<string>();
         static readonly Color Background=Color.FromArgb(18,24,37),Surface=Color.FromArgb(31,41,59),Ink=Color.FromArgb(230,237,247),Muted=Color.FromArgb(157,175,198);
+        static readonly Color CleanColor=Color.FromArgb(34,197,94),InjectedColor=Color.FromArgb(245,158,11),WarnColor=Color.FromArgb(239,68,68);
         public MainForm(Store value) {
-            store=value;Text="AzurLua Mod Manager · 0.2.19";Size=new Size(1120,760);MinimumSize=new Size(960,650);StartPosition=FormStartPosition.CenterScreen;
+            store=value;Text="AzurLua Mod Manager · 0.2.19";Size=new Size(1160,760);MinimumSize=new Size(980,650);StartPosition=FormStartPosition.CenterScreen;
             BackColor=Background;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);AutoScaleMode=AutoScaleMode.Dpi;
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(22),ColumnCount=1,RowCount=8};Controls.Add(root);
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
             root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,130));root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,28));root.RowStyles.Add(new RowStyle(SizeType.Absolute,25));
-            var header=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,75));header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25));header.Controls.Add(new Label{Text="AzurLua Mod Manager",Font=new Font(Font.FontFamily,22,FontStyle.Bold),AutoSize=true,Margin=new Padding(0)},0,0);header.Controls.Add(new Label{Text="by horizon8964",AutoSize=true,Anchor=AnchorStyles.Right,ForeColor=Muted,Margin=new Padding(0)},1,0);root.Controls.Add(header,0,0);
+            var header=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));header.Controls.Add(new Label{Text="AzurLua Mod Manager",Font=new Font(Font.FontFamily,22,FontStyle.Bold),AutoSize=true,Margin=new Padding(0)},0,0);
+            var headerRight=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,10,0,0)};
+            headerRight.Controls.Add(new Label{Text="by horizon8964",AutoSize=true,ForeColor=Muted,Margin=new Padding(12,4,0,0)});
+            modeBadge.AutoSize=true;modeBadge.Font=new Font(Font.FontFamily,10,FontStyle.Bold);modeBadge.Padding=new Padding(10,4,10,4);modeBadge.BackColor=Surface;modeBadge.Margin=new Padding(0);
+            headerRight.Controls.Add(modeBadge);header.Controls.Add(headerRight,1,0);root.Controls.Add(header,0,0);
             var paths=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=2};paths.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,120));paths.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));paths.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,88));
             PathRow(paths,0,"游戏 EXE",game,store.Config.Game);PathRow(paths,1,"启动器（选填）",launcher,store.Config.Launcher);root.Controls.Add(paths,0,1);
             var toolbar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};PaintBox(search);search.Width=260;search.TextChanged+=(s,e)=>Render();toolbar.Controls.Add(search);
-            toolbar.Controls.Add(Button("获取模组",()=>{using(var catalog=new CatalogForm(new Store(store.Root)))catalog.ShowDialog(this);RefreshMods();}));toolbar.Controls.Add(Button("导入 Lua 模组",Import));toolbar.Controls.Add(Button("刷新",RefreshMods));toolbar.Controls.Add(Button("模组文件夹",()=>Open(store.ModsPath)));toolbar.Controls.Add(Button("运行日志",()=>Open(Path.Combine(store.Root,"logs"))));toolbar.Controls.Add(Button("窗口快捷键",()=>{if(ManagerHotkeyRequested!=null)ManagerHotkeyRequested(this,EventArgs.Empty);}));root.Controls.Add(toolbar,0,2);
+            toolbar.Controls.Add(Button("获取模组",()=>{using(var catalog=new CatalogForm(new Store(store.Root)))catalog.ShowDialog(this);RefreshMods();}));toolbar.Controls.Add(Button("导入 Lua 模组",Import));toolbar.Controls.Add(Button("刷新",RefreshMods));toolbar.Controls.Add(Button("模组文件夹",()=>Open(store.ModsPath)));toolbar.Controls.Add(Button("运行日志",()=>Open(Path.Combine(store.Root,"logs"))));toolbar.Controls.Add(Button("窗口快捷键",()=>{if(ManagerHotkeyRequested!=null)ManagerHotkeyRequested(this,EventArgs.Empty);}));pinButton=Button("窗口置顶",ToggleTopMost);toolbar.Controls.Add(pinButton);root.Controls.Add(toolbar,0,2);
             list.Dock=DockStyle.Fill;list.View=View.Details;list.CheckBoxes=true;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;list.BackColor=Surface;list.ForeColor=Ink;list.BorderStyle=BorderStyle.None;
             list.Columns.Add("模组",300);list.Columns.Add("版本",80);list.Columns.Add("运行状态",150);list.Columns.Add("模块 ID",190);list.Columns.Add("依赖",180);
             list.ItemCheck+=Toggle;list.SelectedIndexChanged+=(s,e)=>ShowDetail();root.Controls.Add(list,0,3);
             PaintBox(detail);detail.Dock=DockStyle.Fill;detail.Multiline=true;detail.ReadOnly=true;detail.ScrollBars=ScrollBars.Vertical;detail.Margin=new Padding(0,12,0,8);root.Controls.Add(detail,0,4);
             var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};actions.Controls.Add(Button("模组配置",Configure));actions.Controls.Add(Button("重载选中模组",Reload));
+            modeToggle=Button("切为注入模式",ToggleInjectionMode);actions.Controls.Add(modeToggle);
             actions.Controls.Add(Button("启动前自检",()=>{SavePaths();Report(store.Check());}));var launch=Button("打开启动器",()=>{if(!File.Exists(launcher.Text.Trim())){using(var picker=new OpenFileDialog{Title="选择启动器 EXE",Filter="启动器|*.exe",CheckFileExists=true}){if(picker.ShowDialog(this)!=DialogResult.OK)return;launcher.Text=picker.FileName;}}SavePaths();store.Launch();Report("已打开启动器；请从启动器进入游戏。");});launch.BackColor=Color.FromArgb(60,104,192);actions.Controls.Add(launch);actions.Controls.Add(Button("接入启动器",()=>{SavePaths();Process.Start(new ProcessStartInfo(Path.Combine(store.Root,"AzurLuaLauncherSetup.exe"),"--configure "+Store.QuoteArgument(store.Root)){UseShellExecute=true,WorkingDirectory=store.Root});}));actions.Controls.Add(Button("卸载 AzurLua",()=>{string exe=Path.Combine(store.Root,"Uninstall.exe");if(!File.Exists(exe))throw new Exception("请先使用新版安装包更新，以添加卸载入口。");Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=store.Root});Application.Exit();}));root.Controls.Add(actions,0,5);
             session.Dock=DockStyle.Fill;session.ForeColor=Muted;status.Dock=DockStyle.Fill;status.AutoEllipsis=true;root.Controls.Add(session,0,6);root.Controls.Add(status,0,7);
+            EnsureProxyStash();UpdateInjectionModeUi();UpdatePinUi();
             timer.Interval=1000;timer.Tick+=(s,e)=>UpdateLive();timer.Start();Shown+=(s,e)=>{RefreshMods();if(list.Items.Count>0)list.Items[0].Selected=true;search.Focus();};FormClosed+=(s,e)=>timer.Dispose();
+        }
+        void ToggleTopMost(){PinTopMost=!PinTopMost;TopMost=PinTopMost;UpdatePinUi();Report(PinTopMost?"已开启窗口置顶（始终保持在最前）。":"已取消窗口置顶。");}
+        void UpdatePinUi(){
+            if(pinButton==null)return;
+            pinButton.Text=PinTopMost?"★ 已置顶":"窗口置顶";
+            pinButton.BackColor=PinTopMost?Color.FromArgb(59,130,246):Surface;
+            pinButton.ForeColor=PinTopMost?Color.White:Ink;
+            pinButton.Font=new Font(Font.FontFamily,Font.Size,PinTopMost?FontStyle.Bold:FontStyle.Regular);
         }
         void PaintBox(TextBox box){box.BackColor=Surface;box.ForeColor=Ink;box.BorderStyle=BorderStyle.FixedSingle;}
         Button Button(string title,Action action){var b=new Button{Text=title,AutoSize=true,Height=34,BackColor=Surface,ForeColor=Ink,FlatStyle=FlatStyle.Flat,Margin=new Padding(0,0,8,0),Padding=new Padding(8,0,8,0)};b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>Guard(action);return b;}
@@ -66,7 +83,68 @@ namespace AzLua {
             }catch(Exception error){autoLauncherBusy=false;autoLauncherFailed=true;Report("自动接入暂未完成："+error.Message);}
         }
         RuntimeStatus live;
-        void UpdateLive(){TryAutoLauncher();live=store.LiveStatus();session.Text=live==null?"Lua 运行时未连接 · 状态过期时不会显示为已加载":"游戏 PID "+live.pid+" · Unity 主线程 "+live.main_thread+" · Lua "+live.runtime;foreach(ListViewItem row in list.Items){var mod=(Mod)row.Tag;var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);row.SubItems[2].Text=s==null?(mod.Enabled?"等待运行时":"未启用"):State(s.state);}if(list.SelectedItems.Count>0)ShowDetail();}
+        string GetGameExePath(){string p=game.Text.Trim();if(String.IsNullOrEmpty(p))p=store.Config.Game??"";return p;}
+        string GetGameDir(){string p=GetGameExePath();return String.IsNullOrEmpty(p)?null:Path.GetDirectoryName(p);}
+        string ProxyStashDir(){return Path.Combine(store.Root,"proxy_stash");}
+        bool IsGameRunning(){string p=GetGameExePath();if(String.IsNullOrEmpty(p))return false;string name=Path.GetFileNameWithoutExtension(p);if(String.IsNullOrEmpty(name))return false;try{return Process.GetProcessesByName(name).Length>0;}catch{return false;}}
+        void EnsureProxyStash(){
+            try{
+                string dir=GetGameDir();if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir))return;
+                string stash=ProxyStashDir();Directory.CreateDirectory(stash);
+                foreach(string f in new[]{"xinput1_4.dll","azurlua-bootstrap.ini"}){
+                    string src=Path.Combine(dir,f),dst=Path.Combine(stash,f);
+                    if(!File.Exists(dst)&&File.Exists(src))File.Copy(src,dst,false);
+                }
+            }catch{}
+        }
+        void UpdateInjectionModeUi(){
+            if(modeToggle==null)return;
+            string dir=GetGameDir();
+            if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir)){
+                modeBadge.Text="● 未配置游戏目录";modeBadge.ForeColor=Muted;
+                modeToggle.Text="切换纯净/注入";modeToggle.BackColor=Surface;modeToggle.ForeColor=Muted;return;
+            }
+            bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
+            bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
+            bool running=IsGameRunning();
+            if(!hasDll&&!hasIni){
+                modeBadge.Text="● 纯净模式（游戏目录无代理）";modeBadge.ForeColor=CleanColor;
+                modeToggle.Text=running?"切为注入模式（运行中）":"切为注入模式";
+                modeToggle.BackColor=running?Surface:InjectedColor;modeToggle.ForeColor=running?Muted:Background;
+            }else if(hasDll&&hasIni){
+                modeBadge.Text="● 注入模式（已放入游戏目录）";modeBadge.ForeColor=InjectedColor;
+                modeToggle.Text=running?"切为纯净模式（运行中）":"切为纯净模式";
+                modeToggle.BackColor=running?Surface:CleanColor;modeToggle.ForeColor=running?Muted:Background;
+            }else{
+                modeBadge.Text="● 代理文件不完整";modeBadge.ForeColor=WarnColor;
+                modeToggle.Text="清理恢复纯净";
+                modeToggle.BackColor=running?Surface:WarnColor;modeToggle.ForeColor=running?Muted:Ink;
+            }
+        }
+        void ToggleInjectionMode(){
+            SavePaths();
+            string dir=GetGameDir();
+            if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir))throw new Exception("请先选择有效的游戏 EXE 路径。");
+            if(IsGameRunning())throw new Exception("检测到游戏正在运行，请先退出游戏后再切换纯净 / 注入模式。");
+            string dllPath=Path.Combine(dir,"xinput1_4.dll"),iniPath=Path.Combine(dir,"azurlua-bootstrap.ini");
+            bool hasDll=File.Exists(dllPath),hasIni=File.Exists(iniPath);
+            if(!hasDll&&!hasIni){
+                string stash=ProxyStashDir();
+                string sDll=Path.Combine(stash,"xinput1_4.dll"),sIni=Path.Combine(stash,"azurlua-bootstrap.ini");
+                if(!File.Exists(sDll)||!File.Exists(sIni))throw new Exception("未找到暂存备份文件，请检查目录："+stash);
+                File.Copy(sDll,dllPath,true);File.Copy(sIni,iniPath,true);
+                UpdateInjectionModeUi();
+                Report("已切换为注入模式：代理文件已放入游戏目录，下次启动游戏生效。");
+            }else{
+                EnsureProxyStash();
+                if(File.Exists(dllPath))File.Delete(dllPath);
+                if(File.Exists(iniPath))File.Delete(iniPath);
+                if(File.Exists(dllPath)||File.Exists(iniPath))throw new Exception("移除游戏目录代理文件失败，请确认游戏已完全退出。");
+                UpdateInjectionModeUi();
+                Report("已切换为纯净模式：已从游戏目录移除代理文件，启动游戏无第三方 DLL。");
+            }
+        }
+        void UpdateLive(){TryAutoLauncher();UpdateInjectionModeUi();live=store.LiveStatus();session.Text=live==null?"Lua 运行时未连接 · 状态过期时不会显示为已加载":"游戏 PID "+live.pid+" · Unity 主线程 "+live.main_thread+" · Lua "+live.runtime;foreach(ListViewItem row in list.Items){var mod=(Mod)row.Tag;var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);row.SubItems[2].Text=s==null?(mod.Enabled?"等待运行时":"未启用"):State(s.state);}if(list.SelectedItems.Count>0)ShowDetail();}
         void ShowDetail(){if(list.SelectedItems.Count==0)return;var mod=(Mod)list.SelectedItems[0].Tag;var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);detail.Text=mod.Name+"  "+mod.Version+Environment.NewLine+mod.Description+Environment.NewLine+"入口："+mod.Entry+Environment.NewLine+(s==null?"尚无当前会话回执。":State(s.state)+"："+s.message);}
         void Import(){using(var d=new OpenFileDialog{Filter="Lua 模组包|*.zip",CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){var mod=store.Import(d.FileName);RefreshMods();Report("已导入 "+mod.Name+"，当前关闭，可勾选启用。");}}
         void Reload(){
