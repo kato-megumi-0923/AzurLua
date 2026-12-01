@@ -73,7 +73,7 @@ namespace AzLua {
   internal ManagerShell(Store source,bool hidden){
    store=source;form=new MainForm(store);window=new ManagerWindow(Key(store.Root));window.ShowRequested=ShowManager;
    var menu=new ContextMenuStrip();menu.Items.Add("打开管理器",null,(s,e)=>ShowManager());menu.Items.Add("窗口快捷键…",null,(s,e)=>ConfigureHotkey());menu.Items.Add("退出管理器",null,(s,e)=>ExitManager());
-   tray=new NotifyIcon{Icon=SystemIcons.Application,Text="AzurLua 模组管理器",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(s,e)=>ShowManager();
+   tray=new NotifyIcon{Icon=AppIconBank.GetIcon()??SystemIcons.Application,Text="AzurLua 模组管理器",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(s,e)=>ShowManager();
    form.ManagerHotkeyRequested+=(s,e)=>ConfigureHotkey();
    form.FormClosing+=(s,e)=>{if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;form.Hide();}};
    form.FormClosed+=(s,e)=>ExitThread();

@@ -10,62 +10,289 @@ namespace AzLua {
         readonly Store store;
         public event EventHandler ManagerHotkeyRequested;
         internal void SetShellStatus(string text){Report(text);}
-        readonly ListView list=new ListView();
-        readonly TextBox search=new TextBox(), detail=new TextBox(),game=new TextBox(),launcher=new TextBox();
-        readonly Label status=new Label(),session=new Label(),modeBadge=new Label();
-        Button modeToggle,pinButton;
         internal bool PinTopMost{get;private set;}
+
+        readonly ModListBox modList=new ModListBox();
+        readonly PictureBox brandIcon=new PictureBox();
+        readonly TextBox search=new TextBox(),detailDesc=new TextBox(),detailMeta=new TextBox();
+        readonly Label status=new Label(),session=new Label(),detailTitle=new Label(),detailSub=new Label();
+        readonly PillBadge modeBadge=new PillBadge(),detailBadge=new PillBadge();
+        SoftButton modeToggle,pinButton,cfgBtn,reloadBtn,dirBtn;
         readonly Timer timer=new Timer();
-        List<Mod> mods=new List<Mod>();bool rendering;
+        List<Mod> mods=new List<Mod>();
         readonly HashSet<string> reloads=new HashSet<string>();
-        static readonly Color Background=Color.FromArgb(18,24,37),Surface=Color.FromArgb(31,41,59),Ink=Color.FromArgb(230,237,247),Muted=Color.FromArgb(157,175,198);
-        static readonly Color CleanColor=Color.FromArgb(34,197,94),InjectedColor=Color.FromArgb(245,158,11),WarnColor=Color.FromArgb(239,68,68);
+
         public MainForm(Store value) {
-            store=value;Text="AzurLua Mod Manager · 0.2.19";Size=new Size(1160,760);MinimumSize=new Size(980,650);StartPosition=FormStartPosition.CenterScreen;
-            BackColor=Background;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",10);AutoScaleMode=AutoScaleMode.Dpi;
-            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(22),ColumnCount=1,RowCount=8};Controls.Add(root);
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,130));root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,28));root.RowStyles.Add(new RowStyle(SizeType.Absolute,25));
-            var header=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,55));header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,45));header.Controls.Add(new Label{Text="AzurLua Mod Manager",Font=new Font(Font.FontFamily,22,FontStyle.Bold),AutoSize=true,Margin=new Padding(0)},0,0);
-            var headerRight=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,10,0,0)};
-            headerRight.Controls.Add(new Label{Text="by horizon8964",AutoSize=true,ForeColor=Muted,Margin=new Padding(12,4,0,0)});
-            modeBadge.AutoSize=true;modeBadge.Font=new Font(Font.FontFamily,10,FontStyle.Bold);modeBadge.Padding=new Padding(10,4,10,4);modeBadge.BackColor=Surface;modeBadge.Margin=new Padding(0);
-            headerRight.Controls.Add(modeBadge);header.Controls.Add(headerRight,1,0);root.Controls.Add(header,0,0);
-            var paths=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=2};paths.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,120));paths.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));paths.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,88));
-            PathRow(paths,0,"游戏 EXE",game,store.Config.Game);PathRow(paths,1,"启动器（选填）",launcher,store.Config.Launcher);root.Controls.Add(paths,0,1);
-            var toolbar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};PaintBox(search);search.Width=260;search.TextChanged+=(s,e)=>Render();toolbar.Controls.Add(search);
-            toolbar.Controls.Add(Button("获取模组",()=>{using(var catalog=new CatalogForm(new Store(store.Root)))catalog.ShowDialog(this);RefreshMods();}));toolbar.Controls.Add(Button("导入 Lua 模组",Import));toolbar.Controls.Add(Button("刷新",RefreshMods));toolbar.Controls.Add(Button("模组文件夹",()=>Open(store.ModsPath)));toolbar.Controls.Add(Button("运行日志",()=>Open(Path.Combine(store.Root,"logs"))));toolbar.Controls.Add(Button("窗口快捷键",()=>{if(ManagerHotkeyRequested!=null)ManagerHotkeyRequested(this,EventArgs.Empty);}));pinButton=Button("窗口置顶",ToggleTopMost);toolbar.Controls.Add(pinButton);root.Controls.Add(toolbar,0,2);
-            list.Dock=DockStyle.Fill;list.View=View.Details;list.CheckBoxes=true;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;list.BackColor=Surface;list.ForeColor=Ink;list.BorderStyle=BorderStyle.None;
-            list.Columns.Add("模组",300);list.Columns.Add("版本",80);list.Columns.Add("运行状态",150);list.Columns.Add("模块 ID",190);list.Columns.Add("依赖",180);
-            list.ItemCheck+=Toggle;list.SelectedIndexChanged+=(s,e)=>ShowDetail();root.Controls.Add(list,0,3);
-            PaintBox(detail);detail.Dock=DockStyle.Fill;detail.Multiline=true;detail.ReadOnly=true;detail.ScrollBars=ScrollBars.Vertical;detail.Margin=new Padding(0,12,0,8);root.Controls.Add(detail,0,4);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};actions.Controls.Add(Button("模组配置",Configure));actions.Controls.Add(Button("重载选中模组",Reload));
-            modeToggle=Button("切为注入模式",ToggleInjectionMode);actions.Controls.Add(modeToggle);
-            actions.Controls.Add(Button("启动前自检",()=>{SavePaths();Report(store.Check());}));var launch=Button("打开启动器",()=>{if(!File.Exists(launcher.Text.Trim())){using(var picker=new OpenFileDialog{Title="选择启动器 EXE",Filter="启动器|*.exe",CheckFileExists=true}){if(picker.ShowDialog(this)!=DialogResult.OK)return;launcher.Text=picker.FileName;}}SavePaths();store.Launch();Report("已打开启动器；请从启动器进入游戏。");});launch.BackColor=Color.FromArgb(60,104,192);actions.Controls.Add(launch);actions.Controls.Add(Button("接入启动器",()=>{SavePaths();Process.Start(new ProcessStartInfo(Path.Combine(store.Root,"AzurLuaLauncherSetup.exe"),"--configure "+Store.QuoteArgument(store.Root)){UseShellExecute=true,WorkingDirectory=store.Root});}));actions.Controls.Add(Button("卸载 AzurLua",()=>{string exe=Path.Combine(store.Root,"Uninstall.exe");if(!File.Exists(exe))throw new Exception("请先使用新版安装包更新，以添加卸载入口。");Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=store.Root});Application.Exit();}));root.Controls.Add(actions,0,5);
-            session.Dock=DockStyle.Fill;session.ForeColor=Muted;status.Dock=DockStyle.Fill;status.AutoEllipsis=true;root.Controls.Add(session,0,6);root.Controls.Add(status,0,7);
-            EnsureProxyStash();UpdateInjectionModeUi();UpdatePinUi();
-            timer.Interval=1000;timer.Tick+=(s,e)=>UpdateLive();timer.Start();Shown+=(s,e)=>{RefreshMods();if(list.Items.Count>0)list.Items[0].Selected=true;search.Focus();};FormClosed+=(s,e)=>timer.Dispose();
+            store=value;
+            Text="AzurLua Mod Manager · 0.2.19";
+            Size=new Size(UiStyle.S(1020),UiStyle.S(670));
+            MinimumSize=new Size(UiStyle.S(900),UiStyle.S(590));
+            StartPosition=FormStartPosition.CenterScreen;
+            BackColor=UiStyle.CanvasBg;
+            ForeColor=UiStyle.TextMain;
+            Font=new Font("Microsoft YaHei UI",9.5f);
+            AutoScaleMode=AutoScaleMode.None;
+
+            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(UiStyle.S(20),UiStyle.S(16),UiStyle.S(20),UiStyle.S(12)),ColumnCount=1,RowCount=4,BackColor=UiStyle.CanvasBg};
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(56)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(104)));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(24)));
+            Controls.Add(root);
+
+            // 1. 顶部极简标题栏
+            var header=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),BackColor=UiStyle.CanvasBg};
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));
+            var brand=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0),BackColor=UiStyle.CanvasBg};
+            brandIcon.Size=new Size(UiStyle.S(44),UiStyle.S(44));brandIcon.SizeMode=PictureBoxSizeMode.Zoom;brandIcon.Margin=new Padding(0,UiStyle.S(2),UiStyle.S(10),0);brandIcon.BackColor=UiStyle.CanvasBg;
+            brand.Controls.Add(brandIcon);
+            brand.Controls.Add(new Label{Text="AzurLua",Font=new Font("Microsoft YaHei UI",16f,FontStyle.Bold),ForeColor=UiStyle.TextMain,AutoSize=true,Margin=new Padding(0,UiStyle.S(8),UiStyle.S(8),0)});
+            brand.Controls.Add(new Label{Text="Mod Manager · 0.2.19",Font=new Font("Microsoft YaHei UI",9f),ForeColor=UiStyle.TextMuted,AutoSize=true,Margin=new Padding(0,UiStyle.S(17),0,0)});
+            header.Controls.Add(brand,0,0);
+
+            var topActions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,UiStyle.S(8),0,0),BackColor=UiStyle.CanvasBg};
+            var settingsBtn=MakeSoftBtn("设置",OpenSettings,false);
+            settingsBtn.FitWidth(72,22);
+            settingsBtn.Margin=new Padding(0);
+            pinButton=MakeSoftBtn("窗口置顶",ToggleTopMost,false);
+            pinButton.Margin=new Padding(0,0,UiStyle.S(8),0);
+            topActions.Controls.Add(settingsBtn);
+            topActions.Controls.Add(pinButton);
+            header.Controls.Add(topActions,1,0);
+            root.Controls.Add(header,0,0);
+
+            // 2. 核心状态与模式切换白卡
+            var heroCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0,UiStyle.S(4),0,UiStyle.S(12)),Padding=new Padding(UiStyle.S(18),UiStyle.S(10),UiStyle.S(18),UiStyle.S(10))};
+            var heroGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),BackColor=UiStyle.CardBg};
+            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,58));
+            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,42));
+
+            var heroLeft=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=new Padding(0),BackColor=UiStyle.CardBg};
+            heroLeft.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(34)));
+            heroLeft.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            modeBadge.Margin=new Padding(0,UiStyle.S(2),0,0);
+            heroLeft.Controls.Add(modeBadge,0,0);
+            session.Dock=DockStyle.Fill;session.Margin=new Padding(UiStyle.S(4),UiStyle.S(2),0,0);session.ForeColor=UiStyle.TextMuted;session.Font=new Font("Microsoft YaHei UI",8.8f);session.TextAlign=ContentAlignment.MiddleLeft;session.AutoEllipsis=true;session.BackColor=UiStyle.CardBg;
+            heroLeft.Controls.Add(session,0,1);
+            heroGrid.Controls.Add(heroLeft,0,0);
+
+            var heroRight=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,UiStyle.S(14),0,0),BackColor=UiStyle.CardBg};
+            var launchBtn=MakeSoftBtn("打开启动器",LaunchGame,true);
+            launchBtn.FitWidth(104,26);
+            launchBtn.Margin=new Padding(0);
+            modeToggle=MakeSoftBtn("切为注入模式",ToggleInjectionMode,false);
+            modeToggle.Margin=new Padding(0,0,UiStyle.S(10),0);
+            modeToggle.Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold);
+            heroRight.Controls.Add(launchBtn);
+            heroRight.Controls.Add(modeToggle);
+            heroGrid.Controls.Add(heroRight,1,0);
+            heroCard.Controls.Add(heroGrid);
+            root.Controls.Add(heroCard,0,1);
+
+            // 3. 主体双栏区域（左列表 + 右详情）
+            var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0,0,0,UiStyle.S(8)),BackColor=UiStyle.CanvasBg};
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,61));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,39));
+
+            // 3.1 左侧模组列表卡片
+            var listCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0,0,UiStyle.S(12),0),Padding=new Padding(UiStyle.S(14),UiStyle.S(12),UiStyle.S(14),UiStyle.S(12))};
+            var listLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=UiStyle.CardBg};
+            listLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(46)));
+            listLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+
+            var listBar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=UiStyle.CardBg};
+            listBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            listBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            var searchWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.S(8),FillColor=UiStyle.CanvasBg,StrokeColor=UiStyle.Border,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(10),UiStyle.S(6),UiStyle.S(10),UiStyle.S(6)),Margin=new Padding(0,UiStyle.S(2),UiStyle.S(10),UiStyle.S(8))};
+            search.Dock=DockStyle.Fill;search.BorderStyle=BorderStyle.None;search.BackColor=UiStyle.CanvasBg;search.ForeColor=UiStyle.TextMain;search.Font=new Font("Microsoft YaHei UI",9.5f);
+            search.TextChanged+=(s,e)=>Render();
+            searchWrap.Controls.Add(search);
+            listBar.Controls.Add(searchWrap,0,0);
+
+            var listBtns=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoSize=true,Margin=new Padding(0,UiStyle.S(2),0,0),BackColor=UiStyle.CardBg};
+            var bCatalog=MakeSoftBtn("获取模组",()=>{using(var catalog=new CatalogForm(new Store(store.Root)))catalog.ShowDialog(this);RefreshMods();},false);bCatalog.Height=UiStyle.S(34);bCatalog.FitWidth(80,18);bCatalog.Margin=new Padding(0,0,UiStyle.S(6),0);
+            var bImport=MakeSoftBtn("导入 ZIP",Import,false);bImport.Height=UiStyle.S(34);bImport.FitWidth(76,18);bImport.Margin=new Padding(0,0,UiStyle.S(6),0);
+            var bRefresh=MakeSoftBtn("刷新",RefreshMods,false);bRefresh.Height=UiStyle.S(34);bRefresh.FitWidth(56,16);bRefresh.Margin=new Padding(0);
+            listBtns.Controls.Add(bCatalog);listBtns.Controls.Add(bImport);listBtns.Controls.Add(bRefresh);
+            listBar.Controls.Add(listBtns,1,0);
+            listLayout.Controls.Add(listBar,0,0);
+
+            modList.Dock=DockStyle.Fill;
+            modList.ModToggled+=(mod,next)=>ToggleMod(mod,next);
+            modList.SelectedIndexChanged+=(s,e)=>ShowDetail();
+            modList.DoubleClick+=(s,e)=>{if(CurrentMod()!=null)Guard(Configure);};
+            listLayout.Controls.Add(modList,0,1);
+            listCard.Controls.Add(listLayout);
+            body.Controls.Add(listCard,0,0);
+
+            // 3.2 右侧详情与操作卡片
+            var detailCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0),Padding=new Padding(UiStyle.S(18),UiStyle.S(16),UiStyle.S(18),UiStyle.S(16))};
+            var detailLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,BackColor=UiStyle.CardBg};
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(32)));
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(32)));
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(98)));
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(46)));
+
+            detailTitle.Dock=DockStyle.Fill;detailTitle.Font=new Font("Microsoft YaHei UI",12.5f,FontStyle.Bold);detailTitle.ForeColor=UiStyle.TextMain;detailTitle.AutoEllipsis=true;detailTitle.BackColor=UiStyle.CardBg;
+            detailLayout.Controls.Add(detailTitle,0,0);
+
+            var subBar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiStyle.CardBg,Margin=new Padding(0,UiStyle.S(2),0,0)};
+            detailBadge.Height=UiStyle.S(24);detailBadge.Margin=new Padding(0,0,UiStyle.S(8),0);
+            detailSub.AutoSize=true;detailSub.ForeColor=UiStyle.TextMuted;detailSub.Font=new Font("Microsoft YaHei UI",8.5f);detailSub.Margin=new Padding(0,UiStyle.S(4),0,0);detailSub.BackColor=UiStyle.CardBg;
+            subBar.Controls.Add(detailBadge);subBar.Controls.Add(detailSub);
+            detailLayout.Controls.Add(subBar,0,1);
+
+            detailDesc.Dock=DockStyle.Fill;detailDesc.Multiline=true;detailDesc.ReadOnly=true;detailDesc.BorderStyle=BorderStyle.None;detailDesc.BackColor=UiStyle.CardBg;detailDesc.ForeColor=UiStyle.TextSub;detailDesc.ScrollBars=ScrollBars.None;detailDesc.Margin=new Padding(0,UiStyle.S(10),0,UiStyle.S(8));detailDesc.Font=new Font("Microsoft YaHei UI",9.5f);
+            detailLayout.Controls.Add(detailDesc,0,2);
+
+            var metaWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.S(8),FillColor=UiStyle.CanvasBg,StrokeColor=UiStyle.Divider,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(12),UiStyle.S(10),UiStyle.S(12),UiStyle.S(10)),Margin=new Padding(0,0,0,UiStyle.S(10))};
+            detailMeta.Dock=DockStyle.Fill;detailMeta.Multiline=true;detailMeta.ReadOnly=true;detailMeta.BorderStyle=BorderStyle.None;detailMeta.BackColor=UiStyle.CanvasBg;detailMeta.ForeColor=UiStyle.TextMuted;detailMeta.Font=new Font("Microsoft YaHei UI",8.5f);
+            metaWrap.Controls.Add(detailMeta);
+            detailLayout.Controls.Add(metaWrap,0,3);
+
+            var detailActions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiStyle.CardBg,Padding=new Padding(0,UiStyle.S(4),0,0)};
+            cfgBtn=MakeSoftBtn("模组配置",Configure,true);cfgBtn.FitWidth(94,24);cfgBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
+            reloadBtn=MakeSoftBtn("重载",Reload,false);reloadBtn.FitWidth(68,20);reloadBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
+            dirBtn=MakeSoftBtn("模组目录",()=>Open(store.ModsPath),false);dirBtn.FitWidth(84,20);dirBtn.Margin=new Padding(0);
+            detailActions.Controls.Add(cfgBtn);detailActions.Controls.Add(reloadBtn);detailActions.Controls.Add(dirBtn);
+            detailLayout.Controls.Add(detailActions,0,4);
+
+            detailCard.Controls.Add(detailLayout);
+            body.Controls.Add(detailCard,1,0);
+            root.Controls.Add(body,0,2);
+
+            // 4. 底部极简反馈栏
+            status.Dock=DockStyle.Fill;status.ForeColor=UiStyle.TextMuted;status.Font=new Font("Microsoft YaHei UI",8.5f);status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;status.BackColor=UiStyle.CanvasBg;
+            root.Controls.Add(status,0,3);
+
+            EnsureProxyStash();ApplyAppIcon();UpdateInjectionModeUi();UpdatePinUi();
+            timer.Interval=1000;timer.Tick+=(s,e)=>UpdateLive();timer.Start();
+            Shown+=(s,e)=>{RefreshMods();if(modList.Items.Count>0)modList.SelectedIndex=0;ShowDetail();};
+            FormClosed+=(s,e)=>timer.Dispose();
         }
+
+        SoftButton MakeSoftBtn(string title,Action action,bool primary){
+            var b=new SoftButton{Text=title,Height=UiStyle.S(34)};
+            if(primary)b.ApplyPalette(UiStyle.Accent,UiStyle.AccentHover,Color.White,false,Color.Empty);
+            else b.ApplyPalette(Color.White,UiStyle.HoverBg,UiStyle.TextMain,true,UiStyle.Border);
+            b.Click+=(s,e)=>Guard(action);
+            return b;
+        }
+
+        void LaunchGame(){
+            if(!File.Exists((store.Config.Launcher??"").Trim())){
+                using(var picker=new OpenFileDialog{Title="选择启动器 EXE",Filter="启动器|*.exe",CheckFileExists=true}){
+                    if(picker.ShowDialog(this)!=DialogResult.OK)return;
+                    store.Config.Launcher=picker.FileName;store.Save();
+                }
+            }
+            store.Launch();
+            Report("已打开启动器；请从启动器进入游戏。");
+        }
+
+        void RunPrelaunchCheck(){
+            string dir=GetGameDir();
+            if(!String.IsNullOrEmpty(dir)&&Directory.Exists(dir)){
+                bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
+                bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
+                string stash=ProxyStashDir();
+                bool hasStash=File.Exists(Path.Combine(stash,"xinput1_4.dll"))&&File.Exists(Path.Combine(stash,"azurlua-bootstrap.ini"));
+                if(!hasDll&&!hasIni&&hasStash){
+                    string tip="当前处于纯净模式，游戏目录未放入代理文件。如需使用 Mod，请先点击「切为注入模式」后再自检或启动游戏。";
+                    Report(tip);
+                    SoftMessageBox.Show(this,tip,"启动前自检",SoftMessageKind.Info);
+                    return;
+                }
+            }
+            string result=store.Check();
+            Report(result);
+            SoftMessageBox.Show(this,result,"启动前自检",SoftMessageKind.Success);
+        }
+
+        void ApplyAppIcon(){
+            var ic=AppIconBank.GetIcon();
+            if(ic!=null)Icon=ic;
+            var bmp=AppIconBank.GetBitmap();
+            if(bmp!=null)brandIcon.Image=bmp;
+        }
+
+        void OpenSettings(){
+            using(var dlg=new SettingsDialog(
+                store.Config.Game,store.Config.Launcher,
+                ()=>Guard(RunPrelaunchCheck),
+                ()=>{if(ManagerHotkeyRequested!=null)ManagerHotkeyRequested(this,EventArgs.Empty);},
+                ()=>Guard(()=>Process.Start(new ProcessStartInfo(Path.Combine(store.Root,"AzurLuaLauncherSetup.exe"),"--configure "+Store.QuoteArgument(store.Root)){UseShellExecute=true,WorkingDirectory=store.Root})),
+                ()=>Open(Path.Combine(store.Root,"logs")),
+                ()=>Guard(()=>{string exe=Path.Combine(store.Root,"Uninstall.exe");if(!File.Exists(exe))throw new Exception("请先使用新版安装包更新，以添加卸载入口。");Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=store.Root});Application.Exit();})
+            )){
+                if(dlg.ShowDialog(this)==DialogResult.OK){
+                    store.Config.Game=dlg.GamePath;
+                    store.Config.Launcher=dlg.LauncherPath;
+                    store.Save();
+                    EnsureProxyStash();
+                    UpdateInjectionModeUi();
+                    Report("设置已保存。");
+                }
+            }
+        }
+
         void ToggleTopMost(){PinTopMost=!PinTopMost;TopMost=PinTopMost;UpdatePinUi();Report(PinTopMost?"已开启窗口置顶（始终保持在最前）。":"已取消窗口置顶。");}
         void UpdatePinUi(){
             if(pinButton==null)return;
             pinButton.Text=PinTopMost?"★ 已置顶":"窗口置顶";
-            pinButton.BackColor=PinTopMost?Color.FromArgb(59,130,246):Surface;
-            pinButton.ForeColor=PinTopMost?Color.White:Ink;
-            pinButton.Font=new Font(Font.FontFamily,Font.Size,PinTopMost?FontStyle.Bold:FontStyle.Regular);
+            pinButton.Font=new Font("Microsoft YaHei UI",9.5f,PinTopMost?FontStyle.Bold:FontStyle.Regular);
+            if(PinTopMost)pinButton.ApplyPalette(UiStyle.Accent,UiStyle.AccentHover,Color.White,false,Color.Empty);
+            else pinButton.ApplyPalette(Color.White,UiStyle.HoverBg,UiStyle.TextMain,true,UiStyle.Border);
+            pinButton.FitWidth(84,22);
         }
-        void PaintBox(TextBox box){box.BackColor=Surface;box.ForeColor=Ink;box.BorderStyle=BorderStyle.FixedSingle;}
-        Button Button(string title,Action action){var b=new Button{Text=title,AutoSize=true,Height=34,BackColor=Surface,ForeColor=Ink,FlatStyle=FlatStyle.Flat,Margin=new Padding(0,0,8,0),Padding=new Padding(8,0,8,0)};b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>Guard(action);return b;}
-        void PathRow(TableLayoutPanel grid,int row,string text,TextBox box,string initial){grid.Controls.Add(new Label{Text=text,AutoSize=true,Margin=new Padding(0,6,0,0)},0,row);PaintBox(box);box.Text=initial;box.Dock=DockStyle.Fill;grid.Controls.Add(box,1,row);grid.Controls.Add(Button("选择",()=>{using(var d=new OpenFileDialog{Filter="程序|*.exe",CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK)box.Text=d.FileName;}),2,row);}
-        void Guard(Action action){try{action();}catch(Exception e){Report(e.Message);MessageBox.Show(this,e.Message,"AzurLua Mod Manager",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
+
+        void Guard(Action action){try{action();}catch(Exception e){Report(e.Message);SoftMessageBox.Show(this,e.Message,"AzurLua Mod Manager",SoftMessageKind.Warning);}}
         void Report(string text){status.Text=text;}
         static void Open(string path){Directory.CreateDirectory(path);Process.Start(new ProcessStartInfo("explorer.exe","\""+path+"\""){UseShellExecute=true});}
-        void SavePaths(){store.Config.Game=game.Text.Trim();store.Config.Launcher=launcher.Text.Trim();store.Save();}
-        Mod Selected(){if(list.SelectedItems.Count==0)throw new Exception("请先选择一个模组。");return (Mod)list.SelectedItems[0].Tag;}
-        void RefreshMods(){var errors=new List<string>();mods=store.Scan(errors);Render();Report(errors.Count>0?String.Join("；",errors):mods.Count==0?"尚无模组。点击“导入 Lua 模组”选择单独下载的 ZIP。":"发现 "+mods.Count+" 个 Lua 模组。开关在主线程安全点应用。");UpdateLive();}
-        void Render(){rendering=true;list.BeginUpdate();try{list.Items.Clear();foreach(var mod in mods.Where(x=>(x.Name+" "+x.Id).IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0))list.Items.Add(new ListViewItem(new[]{mod.Name,mod.Version,"等待运行时",mod.Id,String.Join(", ",mod.Depends)}){Tag=mod,Checked=mod.Enabled});}finally{list.EndUpdate();rendering=false;}}
-        void Toggle(object sender,ItemCheckEventArgs e){if(rendering)return;var mod=(Mod)list.Items[e.Index].Tag;try{if(reloads.Contains(mod.Id))throw new Exception("正在等待此模组的停止回执。");store.SetEnabled(mod,e.NewValue==CheckState.Checked,mods);Report("已提交："+mod.Name+"。实际启停结果见运行状态。");}catch(Exception error){e.NewValue=e.CurrentValue;Report(error.Message);}}
+        Mod CurrentMod(){var row=modList.SelectedItem as ModRowItem;return row==null?null:row.Mod;}
+        Mod Selected(){var m=CurrentMod();if(m==null)throw new Exception("请先选择一个模组。");return m;}
+
+        void RefreshMods(){
+            var errors=new List<string>();
+            mods=store.Scan(errors);
+            Render();
+            Report(errors.Count>0?String.Join("；",errors):mods.Count==0?"尚无模组。点击“导入 ZIP”或“获取模组”添加。":"共发现 "+mods.Count+" 个 Lua 模组。");
+            UpdateLive();
+        }
+
+        void Render(){
+            var prev=CurrentMod();
+            string prevId=prev==null?null:prev.Id;
+            modList.BeginUpdate();
+            try{
+                modList.Items.Clear();
+                foreach(var mod in mods.Where(x=>(x.Name+" "+x.Id).IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0)){
+                    var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);
+                    modList.Items.Add(new ModRowItem{Mod=mod,RawState=s==null?null:s.state,StatusText=s==null?(mod.Enabled?"等待运行时":"未启用"):State(s.state)});
+                }
+                if(prevId!=null){
+                    for(int i=0;i<modList.Items.Count;i++){
+                        var r=(ModRowItem)modList.Items[i];
+                        if(r.Mod.Id==prevId){modList.SelectedIndex=i;break;}
+                    }
+                }
+                if(modList.SelectedIndex<0&&modList.Items.Count>0)modList.SelectedIndex=0;
+            }finally{modList.EndUpdate();}
+            ShowDetail();
+        }
+
+        void ToggleMod(Mod mod,bool enabled){
+            try{
+                if(reloads.Contains(mod.Id))throw new Exception("正在等待此模组的停止回执。");
+                store.SetEnabled(mod,enabled,mods);
+                Report((enabled?"已启用：":"已停用：")+mod.Name);
+                Render();
+            }catch(Exception error){Report(error.Message);modList.Invalidate();}
+        }
+
         static string State(string state){switch(state){case "syncing":return "同步战斗数据";case "recovering":return "保持试用角色";case "waiting_hero":return "等待对应角色";case "waiting_world":return "等待大世界";case "preparing":return "准备试用数据";case "creating":return "创建角色实体";case "switching":return "切换主控";case "restoring":return "还原队伍";case "running":return "运行中";case "disabled":return "已停用";case "needs_adapter":return "待完成角色适配";case "discovering":return "检查接口";case "blocked":return "依赖未就绪";case "failed":return "运行失败";case "starting":return "正在启动";case "stop_failed":return "还原失败，仍驻留";case "active":return "已生效";case "ready":return "就绪";default:return state;}}
         bool autoLauncherBusy,autoLauncherFailed;DateTime nextAutoLauncher;
         bool OwnAutoPending(string path){try{if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return false;var state=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,string>>(File.ReadAllText(path));return state.ContainsKey("product")&&state["product"]=="AzurLua.AutoLauncher"&&state.ContainsKey("launcher")&&String.Equals(Path.GetFullPath(state["launcher"]),Path.GetFullPath(store.Config.Launcher),StringComparison.OrdinalIgnoreCase);}catch{return false;}}
@@ -76,14 +303,15 @@ namespace AzLua {
             try{
                 autoLauncherBusy=true;var child=Process.Start(new ProcessStartInfo(helper,"--install "+Store.QuoteArgument(store.Root)+" "+Store.QuoteArgument(store.Config.Launcher)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true});var poll=new Timer{Interval=200};
                 poll.Tick+=(s,e)=>{if(!child.HasExited)return;poll.Stop();poll.Dispose();autoLauncherBusy=false;int code=child.ExitCode;string error=child.StandardError.ReadToEnd();child.Dispose();
-                    if(code==0){try{if(OwnAutoPending(pending))File.Delete(pending);}catch(Exception cleanup){autoLauncherFailed=true;Report(cleanup.Message);return;}Report("已自动接入官方启动器；重新打开启动器即可。 ");}
-                    else if(code==2)Report("等待官方启动器完全退出后自动接入。 ");
-                    else{autoLauncherFailed=true;Report("自动接入暂未完成："+error+" 可使用接入启动器按钮重试。");}};
+                    if(code==0){try{if(OwnAutoPending(pending))File.Delete(pending);}catch(Exception cleanup){autoLauncherFailed=true;Report(cleanup.Message);return;}Report("已自动接入官方启动器；重新打开启动器即可。");}
+                    else if(code==2)Report("等待官方启动器完全退出后自动接入。");
+                    else{autoLauncherFailed=true;Report("自动接入暂未完成："+error+" 可在设置中重试接入启动器。");}};
                 FormClosed+=(s,e)=>{poll.Stop();poll.Dispose();child.Dispose();};poll.Start();
             }catch(Exception error){autoLauncherBusy=false;autoLauncherFailed=true;Report("自动接入暂未完成："+error.Message);}
         }
+
         RuntimeStatus live;
-        string GetGameExePath(){string p=game.Text.Trim();if(String.IsNullOrEmpty(p))p=store.Config.Game??"";return p;}
+        string GetGameExePath(){return (store.Config.Game??"").Trim();}
         string GetGameDir(){string p=GetGameExePath();return String.IsNullOrEmpty(p)?null:Path.GetDirectoryName(p);}
         string ProxyStashDir(){return Path.Combine(store.Root,"proxy_stash");}
         bool IsGameRunning(){string p=GetGameExePath();if(String.IsNullOrEmpty(p))return false;string name=Path.GetFileNameWithoutExtension(p);if(String.IsNullOrEmpty(name))return false;try{return Process.GetProcessesByName(name).Length>0;}catch{return false;}}
@@ -97,34 +325,39 @@ namespace AzLua {
                 }
             }catch{}
         }
+
         void UpdateInjectionModeUi(){
             if(modeToggle==null)return;
             string dir=GetGameDir();
             if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir)){
-                modeBadge.Text="● 未配置游戏目录";modeBadge.ForeColor=Muted;
-                modeToggle.Text="切换纯净/注入";modeToggle.BackColor=Surface;modeToggle.ForeColor=Muted;return;
+                modeBadge.SetPill("● 未配置游戏目录",UiStyle.GraySoft,UiStyle.TextMuted);
+                modeToggle.Text="配置游戏路径";modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.Border,UiStyle.TextMuted,false,Color.Empty);modeToggle.FitWidth(116,24);
+                return;
             }
             bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
             bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
             bool running=IsGameRunning();
             if(!hasDll&&!hasIni){
-                modeBadge.Text="● 纯净模式（游戏目录无代理）";modeBadge.ForeColor=CleanColor;
+                modeBadge.SetPill("● 纯净模式 · 游戏目录无代理",UiStyle.GreenSoft,UiStyle.GreenText);
                 modeToggle.Text=running?"切为注入模式（运行中）":"切为注入模式";
-                modeToggle.BackColor=running?Surface:InjectedColor;modeToggle.ForeColor=running?Muted:Background;
+                if(running)modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.GraySoft,UiStyle.TextMuted,true,UiStyle.Border);
+                else modeToggle.ApplyPalette(UiStyle.AmberSoft,Color.FromArgb(253,230,138),UiStyle.AmberText,false,Color.Empty);
             }else if(hasDll&&hasIni){
-                modeBadge.Text="● 注入模式（已放入游戏目录）";modeBadge.ForeColor=InjectedColor;
+                modeBadge.SetPill("● 注入模式 · 已放入游戏目录",UiStyle.AmberSoft,UiStyle.AmberText);
                 modeToggle.Text=running?"切为纯净模式（运行中）":"切为纯净模式";
-                modeToggle.BackColor=running?Surface:CleanColor;modeToggle.ForeColor=running?Muted:Background;
+                if(running)modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.GraySoft,UiStyle.TextMuted,true,UiStyle.Border);
+                else modeToggle.ApplyPalette(UiStyle.GreenSoft,Color.FromArgb(187,247,208),UiStyle.GreenText,false,Color.Empty);
             }else{
-                modeBadge.Text="● 代理文件不完整";modeBadge.ForeColor=WarnColor;
+                modeBadge.SetPill("● 代理文件不完整",UiStyle.RedSoft,UiStyle.RedText);
                 modeToggle.Text="清理恢复纯净";
-                modeToggle.BackColor=running?Surface:WarnColor;modeToggle.ForeColor=running?Muted:Ink;
+                modeToggle.ApplyPalette(UiStyle.RedSoft,Color.FromArgb(254,202,202),UiStyle.RedText,false,Color.Empty);
             }
+            modeToggle.FitWidth(118,26);
         }
+
         void ToggleInjectionMode(){
-            SavePaths();
             string dir=GetGameDir();
-            if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir))throw new Exception("请先选择有效的游戏 EXE 路径。");
+            if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir)){OpenSettings();return;}
             if(IsGameRunning())throw new Exception("检测到游戏正在运行，请先退出游戏后再切换纯净 / 注入模式。");
             string dllPath=Path.Combine(dir,"xinput1_4.dll"),iniPath=Path.Combine(dir,"azurlua-bootstrap.ini");
             bool hasDll=File.Exists(dllPath),hasIni=File.Exists(iniPath);
@@ -144,8 +377,49 @@ namespace AzLua {
                 Report("已切换为纯净模式：已从游戏目录移除代理文件，启动游戏无第三方 DLL。");
             }
         }
-        void UpdateLive(){TryAutoLauncher();UpdateInjectionModeUi();live=store.LiveStatus();session.Text=live==null?"Lua 运行时未连接 · 状态过期时不会显示为已加载":"游戏 PID "+live.pid+" · Unity 主线程 "+live.main_thread+" · Lua "+live.runtime;foreach(ListViewItem row in list.Items){var mod=(Mod)row.Tag;var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);row.SubItems[2].Text=s==null?(mod.Enabled?"等待运行时":"未启用"):State(s.state);}if(list.SelectedItems.Count>0)ShowDetail();}
-        void ShowDetail(){if(list.SelectedItems.Count==0)return;var mod=(Mod)list.SelectedItems[0].Tag;var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);detail.Text=mod.Name+"  "+mod.Version+Environment.NewLine+mod.Description+Environment.NewLine+"入口："+mod.Entry+Environment.NewLine+(s==null?"尚无当前会话回执。":State(s.state)+"："+s.message);}
+
+        void UpdateLive(){
+            TryAutoLauncher();
+            UpdateInjectionModeUi();
+            live=store.LiveStatus();
+            session.Text=live==null?"Lua 运行时未连接 · 进游戏后自动同步运行状态":"游戏 PID "+live.pid+" · Unity 主线程 "+live.main_thread+" · Lua "+live.runtime;
+            bool changed=false;
+            for(int i=0;i<modList.Items.Count;i++){
+                var row=(ModRowItem)modList.Items[i];
+                var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==row.Mod.Id);
+                string nextRaw=s==null?null:s.state;
+                string nextText=s==null?(row.Mod.Enabled?"等待运行时":"未启用"):State(s.state);
+                if(row.RawState!=nextRaw||row.StatusText!=nextText){row.RawState=nextRaw;row.StatusText=nextText;changed=true;}
+            }
+            if(changed)modList.Invalidate();
+            ShowDetail();
+        }
+
+        void ShowDetail(){
+            var mod=CurrentMod();
+            if(mod==null){
+                detailTitle.Text="未选择模组";
+                detailBadge.SetPill("空状态",UiStyle.GraySoft,UiStyle.TextMuted);
+                detailSub.Text="";
+                detailDesc.Text="在左侧点击任意模组即可查看说明与运行回执，点击左侧圆角复选框可快速启停。";
+                detailMeta.Text="提示：点击右上角「设置」可调整游戏路径、快捷键或执行自检与卸载。";
+                cfgBtn.Enabled=reloadBtn.Enabled=false;
+                return;
+            }
+            cfgBtn.Enabled=true;reloadBtn.Enabled=mod.Enabled;
+            var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);
+            detailTitle.Text=mod.Name;
+            detailSub.Text="v"+mod.Version+"  ·  "+mod.Id;
+            string stText=s==null?(mod.Enabled?"等待运行时":"未启用"):State(s.state);
+            if(s!=null&&(s.state=="active"||s.state=="ready"||s.state=="running"))detailBadge.SetPill(stText,UiStyle.GreenSoft,UiStyle.GreenText);
+            else if(s!=null&&(s.state=="failed"||s.state=="stop_failed"||s.state=="blocked"))detailBadge.SetPill(stText,UiStyle.RedSoft,UiStyle.RedText);
+            else detailBadge.SetPill(stText,UiStyle.GraySoft,UiStyle.TextMuted);
+            detailDesc.Text=String.IsNullOrWhiteSpace(mod.Description)?"暂无模组描述。":mod.Description;
+            string deps=mod.Depends==null||mod.Depends.Length==0?"无":String.Join(", ",mod.Depends);
+            string receipt=s==null?"尚无当前会话回执":State(s.state)+(String.IsNullOrEmpty(s.message)?"":"："+s.message);
+            detailMeta.Text="入口脚本："+mod.Entry+Environment.NewLine+"模组依赖："+deps+Environment.NewLine+"运行回执："+receipt;
+        }
+
         void Import(){using(var d=new OpenFileDialog{Filter="Lua 模组包|*.zip",CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){var mod=store.Import(d.FileName);RefreshMods();Report("已导入 "+mod.Name+"，当前关闭，可勾选启用。");}}
         void Reload(){
             var mod=Selected();if(!mod.Enabled)throw new Exception("请先启用模组。");if(reloads.Contains(mod.Id))throw new Exception("此模组正在重载。");
@@ -340,6 +614,9 @@ namespace AzLua {
         void RefreshState(){try{var live=store.LiveStatus();var receipt=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);state.Text=receipt==null?"请在主窗口启用 UID 与玩家名称模组。":receipt.message;}catch(Exception error){state.Text=error.Message;}}
     }
     static class Program {
-        [STAThread]static void Main(string[] args){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);try{ManagerShell.Run(new Store(AppDomain.CurrentDomain.BaseDirectory),args.Contains("--tray"),args.Contains("--handoff"));}catch(Exception e){if(!args.Contains("--tray"))MessageBox.Show(e.ToString(),"AzurLua Mod Manager - Startup Error");}}
+        [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDPIAware();
+        static void EnableHighDpi(){try{if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return;}catch{}try{SetProcessDPIAware();}catch{}}
+        [STAThread]static void Main(string[] args){EnableHighDpi();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);try{ManagerShell.Run(new Store(AppDomain.CurrentDomain.BaseDirectory),args.Contains("--tray"),args.Contains("--handoff"));}catch(Exception e){if(!args.Contains("--tray"))MessageBox.Show(e.ToString(),"AzurLua Mod Manager - Startup Error");}}
     }
 }

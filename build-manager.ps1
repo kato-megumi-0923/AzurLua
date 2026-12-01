@@ -15,9 +15,13 @@ $refs = @(
     '/r:System.IO.Compression.dll',
     '/r:System.IO.Compression.FileSystem.dll'
 )
+$resources = @(
+    '/win32icon:manager\icons\app.ico',
+    '/resource:manager\icons\app.png,app_icon.png'
+)
 & $csc /nologo /utf8output /target:winexe /platform:x64 /optimize+ `
-    /out:dist\AzurLuaModManager.exe @refs `
-    manager\Core.cs manager\Program.cs manager\ManagerShell.cs `
+    /out:dist\AzurLuaModManager.exe @refs @resources `
+    manager\Core.cs manager\LightThemeUi.cs manager\Program.cs manager\ManagerShell.cs `
     manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs `
     manager\ModUpdater.cs manager\CatalogForm.cs
 
