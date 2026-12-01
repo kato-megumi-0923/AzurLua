@@ -17,6 +17,7 @@ $refs = @(
 )
 $resources = @(
     '/win32icon:manager\icons\app.ico',
+    '/win32manifest:manager\app.manifest',
     '/resource:manager\icons\app.png,app_icon.png'
 )
 & $csc /nologo /utf8output /target:winexe /platform:x64 /optimize+ `
