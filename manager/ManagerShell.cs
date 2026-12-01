@@ -121,14 +121,25 @@ namespace AzLua {
  }
  internal sealed class ManagerHotkeyForm:Form {
   internal ManagerHotkeyForm(Settings settings,Action<TrialHotkey,bool> save){
-   Text="管理器窗口快捷键";ClientSize=new Size(450,245);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
-   var initial=settings.ManagerHotkey??new TrialHotkey{key=45};var enabled=new CheckBox{Text="启用全局快捷键",Checked=settings.ManagerHotkeyEnabled,Left=20,Top=18,Width=300};
-   var key=new TextBox{Left=20,Top=55,Width=405,ReadOnly=true,Text=((Keys)initial.key).ToString()};int selected=initial.key;
-   var ctrl=new CheckBox{Text="Ctrl",Checked=initial.control,Left=20,Top=98,Width=85};var alt=new CheckBox{Text="Alt",Checked=initial.alt,Left=115,Top=98,Width=85};var shift=new CheckBox{Text="Shift",Checked=initial.shift,Left=210,Top=98,Width=90};
+   Text="管理器窗口快捷键";Icon=AppIconBank.GetIcon();ClientSize=new Size(UiStyle.S(460),UiStyle.S(260));FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;StartPosition=FormStartPosition.CenterParent;BackColor=UiStyle.CanvasBg;ForeColor=UiStyle.TextMain;Font=new Font("Microsoft YaHei UI",9.5f);
+   var card=new CardPanel{Location=new Point(UiStyle.S(16),UiStyle.S(14)),Size=new Size(UiStyle.S(428),UiStyle.S(180))};
+   var initial=settings.ManagerHotkey??new TrialHotkey{key=45};
+   var enabled=new CheckBox{Text="启用全局快捷键",Checked=settings.ManagerHotkeyEnabled,Left=UiStyle.S(18),Top=UiStyle.S(16),Width=UiStyle.S(300),BackColor=UiStyle.CardBg,ForeColor=UiStyle.TextMain};
+   var key=new TextBox{Left=UiStyle.S(18),Top=UiStyle.S(50),Width=UiStyle.S(390),ReadOnly=true,Text=((Keys)initial.key).ToString(),BackColor=UiStyle.CanvasBg,ForeColor=UiStyle.TextMain,BorderStyle=BorderStyle.FixedSingle};
+   int selected=initial.key;
+   var ctrl=new CheckBox{Text="Ctrl",Checked=initial.control,Left=UiStyle.S(18),Top=UiStyle.S(90),Width=UiStyle.S(85),BackColor=UiStyle.CardBg};
+   var alt=new CheckBox{Text="Alt",Checked=initial.alt,Left=UiStyle.S(112),Top=UiStyle.S(90),Width=UiStyle.S(85),BackColor=UiStyle.CardBg};
+   var shift=new CheckBox{Text="Shift",Checked=initial.shift,Left=UiStyle.S(206),Top=UiStyle.S(90),Width=UiStyle.S(90),BackColor=UiStyle.CardBg};
    key.KeyDown+=(s,e)=>{if(e.KeyCode!=Keys.ControlKey&&e.KeyCode!=Keys.ShiftKey&&e.KeyCode!=Keys.Menu){selected=(int)e.KeyCode;key.Text=e.KeyCode.ToString();ctrl.Checked=e.Control;alt.Checked=e.Alt;shift.Checked=e.Shift;}e.SuppressKeyPress=true;};
-   var message=new Label{Text="点击输入框并按下要使用的按键。",Left=20,Top=135,Width=405,Height=45};var apply=new Button{Text="保存",Left=240,Top=195,Width=85};var cancel=new Button{Text="取消",Left=340,Top=195,Width=85,DialogResult=DialogResult.Cancel};
+   var message=new Label{Text="点击输入框并按下要使用的按键。",Left=UiStyle.S(18),Top=UiStyle.S(128),Width=UiStyle.S(390),Height=UiStyle.S(40),ForeColor=UiStyle.TextMuted,BackColor=UiStyle.CardBg};
+   card.Controls.AddRange(new Control[]{enabled,key,ctrl,alt,shift,message});
+   Controls.Add(card);
+   var apply=new SoftButton{Text="保存",Left=UiStyle.S(256),Top=UiStyle.S(208),Size=new Size(UiStyle.S(90),UiStyle.S(34)),Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold)};
+   apply.ApplyPalette(UiStyle.Accent,UiStyle.AccentHover,Color.White,false,Color.Empty);
+   var cancel=new SoftButton{Text="取消",Left=UiStyle.S(354),Top=UiStyle.S(208),Size=new Size(UiStyle.S(90),UiStyle.S(34))};
+   cancel.Click+=(s,e)=>{DialogResult=DialogResult.Cancel;Close();};
    apply.Click+=(s,e)=>{try{save(new TrialHotkey{key=selected,control=ctrl.Checked,alt=alt.Checked,shift=shift.Checked},enabled.Checked);DialogResult=DialogResult.OK;Close();}catch(Exception error){message.Text=error.Message;}};
-   Controls.AddRange(new Control[]{enabled,key,ctrl,alt,shift,message,apply,cancel});AcceptButton=apply;CancelButton=cancel;
+   Controls.AddRange(new Control[]{apply,cancel});
   }
  }
 }
