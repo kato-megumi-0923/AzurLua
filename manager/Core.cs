@@ -205,6 +205,18 @@ namespace AzLua {
                 Config.Enabled[mod.Id]=false;Save();Directory.Move(mod.Directory,destination);return ReadMod(destination);
             }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
         }
+        public void DeleteMod(Mod mod, IEnumerable<Mod> all) {
+            if(mod==null)throw new Exception("请先选择一个模组。");
+            var blockers=all.Where(x=>x.Id!=mod.Id&&x.Enabled&&x.Depends!=null&&x.Depends.Contains(mod.Id)).Select(x=>x.Name).ToArray();
+            if(blockers.Length>0)throw new Exception("以下已启用模组依赖它，请先停用："+String.Join("、",blockers));
+            string modsRoot=Path.GetFullPath(ModsPath).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+            string targetDir=Path.GetFullPath(mod.Directory);
+            if(!targetDir.StartsWith(modsRoot,StringComparison.OrdinalIgnoreCase))throw new Exception("模组目录位置异常，已中止删除。");
+            Config.Enabled.Remove(mod.Id);Save();
+            if(Directory.Exists(targetDir))Directory.Delete(targetDir,true);
+            string cfgFile=Path.Combine(Root,"config",mod.Id+".ini");
+            if(File.Exists(cfgFile))File.Delete(cfgFile);
+        }
         public RuntimeStatus LiveStatus() {
             string file=Path.Combine(Root,"status.json");if(!File.Exists(file)||DateTime.UtcNow-File.GetLastWriteTimeUtc(file)>TimeSpan.FromSeconds(10))return null;
             try{var value=Json.Deserialize<RuntimeStatus>(ReadShared(file));if(value==null||value.schema!=1)return null;

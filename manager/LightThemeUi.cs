@@ -482,7 +482,7 @@ namespace AzLua {
             }
         }
 
-        SoftMessageBox(string title, string message, SoftMessageKind kind) {
+        SoftMessageBox(string title, string message, SoftMessageKind kind, string okText, string cancelText, bool danger) {
             Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -492,7 +492,10 @@ namespace AzLua {
             ForeColor = UiStyle.TextMain;
             Font = new Font("Microsoft YaHei UI", 9.5f);
             KeyPreview = true;
-            KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter) { DialogResult = DialogResult.OK; Close(); } };
+            KeyDown += (s, e) => {
+                if (e.KeyCode == Keys.Escape) { DialogResult = string.IsNullOrEmpty(cancelText) ? DialogResult.OK : DialogResult.Cancel; Close(); }
+                else if (e.KeyCode == Keys.Enter && string.IsNullOrEmpty(cancelText)) { DialogResult = DialogResult.OK; Close(); }
+            };
 
             int w = UiStyle.S(440);
             int textW = w - UiStyle.S(112);
@@ -516,20 +519,39 @@ namespace AzLua {
             Controls.Add(card);
 
             var ok = new SoftButton {
-                Text = "我知道了",
+                Text = okText,
                 Size = new Size(UiStyle.S(96), UiStyle.S(34)),
                 Location = new Point(w - UiStyle.S(112), cardH + UiStyle.S(26)),
                 Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold)
             };
-            ok.ApplyPalette(UiStyle.Accent, UiStyle.AccentHover, Color.White, false, Color.Empty);
+            if (danger) ok.ApplyPalette(UiStyle.RedText, Color.FromArgb(185, 28, 28), Color.White, false, Color.Empty);
+            else ok.ApplyPalette(UiStyle.Accent, UiStyle.AccentHover, Color.White, false, Color.Empty);
             ok.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(ok);
+
+            if (!string.IsNullOrEmpty(cancelText)) {
+                var cancel = new SoftButton {
+                    Text = cancelText,
+                    Size = new Size(UiStyle.S(84), UiStyle.S(34)),
+                    Location = new Point(ok.Left - UiStyle.S(94), cardH + UiStyle.S(26)),
+                    Font = new Font("Microsoft YaHei UI", 9.5f)
+                };
+                cancel.ApplyPalette(Color.White, UiStyle.HoverBg, UiStyle.TextMain, true, UiStyle.Border);
+                cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+                Controls.Add(cancel);
+            }
         }
 
         public static void Show(IWin32Window owner, string message, string title, SoftMessageKind kind = SoftMessageKind.Info) {
-            using (var box = new SoftMessageBox(title, message, kind)) {
+            using (var box = new SoftMessageBox(title, message, kind, "我知道了", null, false)) {
                 if (owner != null) box.ShowDialog(owner);
                 else box.ShowDialog();
+            }
+        }
+
+        public static bool Confirm(IWin32Window owner, string message, string title, string confirmText = "确认删除", bool danger = true) {
+            using (var box = new SoftMessageBox(title, message, danger ? SoftMessageKind.Warning : SoftMessageKind.Info, confirmText, "取消", danger)) {
+                return (owner != null ? box.ShowDialog(owner) : box.ShowDialog()) == DialogResult.OK;
             }
         }
     }

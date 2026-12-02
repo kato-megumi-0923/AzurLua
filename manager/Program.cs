@@ -17,7 +17,7 @@ namespace AzLua {
         readonly TextBox search=new TextBox(),detailDesc=new TextBox(),detailMeta=new TextBox();
         readonly Label status=new Label(),session=new Label(),detailTitle=new Label(),detailSub=new Label();
         readonly PillBadge modeBadge=new PillBadge(),detailBadge=new PillBadge();
-        SoftButton modeToggle,pinButton,cfgBtn,reloadBtn,dirBtn;
+        SoftButton modeToggle,pinButton,cfgBtn,reloadBtn,dirBtn,delBtn;
         readonly Timer timer=new Timer();
         List<Mod> mods=new List<Mod>();
         readonly HashSet<string> reloads=new HashSet<string>();
@@ -157,8 +157,9 @@ namespace AzLua {
             var detailActions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiStyle.CardBg,Padding=new Padding(0,UiStyle.S(4),0,0)};
             cfgBtn=MakeSoftBtn("模组配置",Configure,true);cfgBtn.FitWidth(94,24);cfgBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
             reloadBtn=MakeSoftBtn("重载",Reload,false);reloadBtn.FitWidth(68,20);reloadBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
-            dirBtn=MakeSoftBtn("模组目录",()=>Open(store.ModsPath),false);dirBtn.FitWidth(84,20);dirBtn.Margin=new Padding(0);
-            detailActions.Controls.Add(cfgBtn);detailActions.Controls.Add(reloadBtn);detailActions.Controls.Add(dirBtn);
+            dirBtn=MakeSoftBtn("模组目录",()=>Open(store.ModsPath),false);dirBtn.FitWidth(84,20);dirBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
+            delBtn=MakeSoftBtn("删除",DeleteCurrentMod,false);delBtn.ApplyPalette(UiStyle.RedSoft,Color.FromArgb(254,202,202),UiStyle.RedText,true,Color.FromArgb(252,165,165));delBtn.FitWidth(68,20);delBtn.Margin=new Padding(0);
+            detailActions.Controls.Add(cfgBtn);detailActions.Controls.Add(reloadBtn);detailActions.Controls.Add(dirBtn);detailActions.Controls.Add(delBtn);
             detailLayout.Controls.Add(detailActions,0,4);
 
             detailCard.Controls.Add(detailLayout);
@@ -413,10 +414,10 @@ namespace AzLua {
                 detailSub.Text="";
                 detailDesc.Text="在左侧点击任意模组即可查看说明与运行回执，点击左侧圆角复选框可快速启停。";
                 detailMeta.Text="提示：点击右上角「设置」可调整游戏路径、快捷键或执行自检与卸载。";
-                cfgBtn.Enabled=reloadBtn.Enabled=false;
+                cfgBtn.Enabled=reloadBtn.Enabled=delBtn.Enabled=false;
                 return;
             }
-            cfgBtn.Enabled=true;reloadBtn.Enabled=mod.Enabled;
+            cfgBtn.Enabled=delBtn.Enabled=true;reloadBtn.Enabled=mod.Enabled;
             var s=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);
             detailTitle.Text=mod.Name;
             detailSub.Text="v"+mod.Version+"  ·  "+mod.Id;
@@ -433,6 +434,14 @@ namespace AzLua {
         }
 
         void Import(){using(var d=new OpenFileDialog{Filter="Lua 模组包|*.zip",CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){var mod=store.Import(d.FileName);RefreshMods();Report("已导入 "+mod.Name+"，当前关闭，可勾选启用。");}}
+        void DeleteCurrentMod(){
+            var mod=Selected();
+            string tip="确定要删除模组「"+mod.Name+"」("+mod.Id+") 吗？\n\n将移除其模组目录与配置（保留 state 导出数据）。";
+            if(!SoftMessageBox.Confirm(this,tip,"删除模组","确认删除",true))return;
+            store.DeleteMod(mod,mods);
+            RefreshMods();
+            Report("已删除模组："+mod.Name);
+        }
         void Reload(){
             var mod=Selected();if(!mod.Enabled)throw new Exception("请先启用模组。");if(reloads.Contains(mod.Id))throw new Exception("此模组正在重载。");
             if(mods.Any(x=>x.Enabled&&x.Depends.Contains(mod.Id)))throw new Exception("请先停用依赖此模块的模组。");
