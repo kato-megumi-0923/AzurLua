@@ -257,53 +257,7 @@ out[#out + 1] = "}"
 return table.concat(out, "\n") .. "\n"
 ]]
 
-local XLUA_PET_EXPORT = [[
-local function json_str(s)
-  s = tostring(s or "")
-  s = s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\r", "\\r"):gsub("\n", "\\n"):gsub("\t", "\\t")
-  return '"' .. s .. '"'
-end
-
-local function json_val(v, depth)
-  depth = depth or 0
-  if depth > 4 then return "null" end
-  local tv = type(v)
-  if tv == "nil" then return "null"
-  elseif tv == "boolean" then return v and "true" or "false"
-  elseif tv == "number" then
-    if v ~= v or v == math.huge or v == -math.huge then return "0" end
-    if math.floor(v) == v and math.abs(v) < 9e15 then return string.format("%d", v) end
-    return tostring(v)
-  elseif tv == "string" then return json_str(v)
-  elseif tv == "table" then
-    local n, is_arr = 0, true
-    for k in pairs(v) do
-      n = n + 1
-      if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then is_arr = false end
-    end
-    if is_arr and n > 0 then
-      for i = 1, n do if v[i] == nil then is_arr = false; break end end
-    end
-    local parts = {}
-    if is_arr then
-      for i = 1, n do parts[#parts + 1] = json_val(v[i], depth + 1) end
-      return "[" .. table.concat(parts, ",") .. "]"
-    else
-      local ks = {}
-      for k in pairs(v) do
-        if type(v[k]) ~= "function" and type(v[k]) ~= "userdata" then ks[#ks + 1] = k end
-      end
-      table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
-      for i = 1, #ks do
-        local k = ks[i]
-        parts[#parts + 1] = json_str(tostring(k)) .. ":" .. json_val(v[k], depth + 1)
-      end
-      return "{" .. table.concat(parts, ",") .. "}"
-    end
-  end
-  return json_str(tostring(v))
-end
-
+local XLUA_PET_INIT = [[
 -- 先建立 建筑GUID -> {build_id, block_id}、奇波GUID -> 驻扎建筑、以及 牧场(HomeRanchDataDic) 映射
 local build_info = {}
 local pet_to_build = {}
@@ -461,9 +415,59 @@ if type(L_PetStore) == "table" then
     box_used[bi] = 0
   end
 
+  local raw_pets = {}
   local okAll, petList = pcall(function() return L_PetStore:getPetList() end)
   if okAll and type(petList) == "table" then
     for _, p in pairs(petList) do
+      if type(p) == "table" then raw_pets[#raw_pets + 1] = p end
+    end
+  end
+
+  package.loaded["__home_inv_ctx"] = {
+    build_info = build_info,
+    pet_to_build = pet_to_build,
+    used_build_ids = used_build_ids,
+    ranchs_list = ranchs_list,
+    pet_to_ranch = pet_to_ranch,
+    home_hub_guids = home_hub_guids,
+    home_hub_set = home_hub_set,
+    home_stationed_count = home_stationed_count,
+    home_stationed_limit = home_stationed_limit,
+    box_names = box_names,
+    box_used = box_used,
+    box_count = box_count,
+    box_limit = box_limit,
+    egg_count = egg_count,
+    raw_pets = raw_pets,
+    idx = 1,
+    pets = {},
+    species_map = {}
+  }
+  return tostring(#raw_pets)
+end
+return "0"
+]]
+
+local XLUA_PET_BATCH = [[
+local c = package.loaded["__home_inv_ctx"]
+if type(c) ~= "table" then return "done" end
+local raw_pets = c.raw_pets
+local total = #raw_pets
+if c.idx > total then return "done" end
+
+local build_info = c.build_info
+local pet_to_build = c.pet_to_build
+local pet_to_ranch = c.pet_to_ranch
+local home_hub_guids = c.home_hub_guids
+local home_hub_set = c.home_hub_set
+local box_names = c.box_names
+local box_used = c.box_used
+local pets = c.pets
+local species_map = c.species_map
+
+local limit = math.min(total, c.idx + 59)
+for ri_idx = c.idx, limit do
+  local p = raw_pets[ri_idx]
       if type(p) == "table" then
         local guid = tostring(p.guid or "")
         local pid = tonumber(p.petId or p.id) or 0
@@ -687,9 +691,74 @@ if type(L_PetStore) == "table" then
           if box_idx > 0 then sp.box_set[box_idx] = true end
         end
       end
+end
+c.idx = limit + 1
+return (c.idx > total) and "done" or "more"
+]]
+
+local XLUA_PET_FINISH = [[
+local c = package.loaded["__home_inv_ctx"]
+package.loaded["__home_inv_ctx"] = nil
+if type(c) ~= "table" then return "" end
+
+local function json_str(s)
+  s = tostring(s or "")
+  s = s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\r", "\\r"):gsub("\n", "\\n"):gsub("\t", "\\t")
+  return '"' .. s .. '"'
+end
+
+local function json_val(v, depth)
+  depth = depth or 0
+  if depth > 4 then return "null" end
+  local tv = type(v)
+  if tv == "nil" then return "null"
+  elseif tv == "boolean" then return v and "true" or "false"
+  elseif tv == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then return "0" end
+    if math.floor(v) == v and math.abs(v) < 9e15 then return string.format("%d", v) end
+    return tostring(v)
+  elseif tv == "string" then return json_str(v)
+  elseif tv == "table" then
+    local n, is_arr = 0, true
+    for k in pairs(v) do
+      n = n + 1
+      if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then is_arr = false end
+    end
+    if is_arr and n > 0 then
+      for i = 1, n do if v[i] == nil then is_arr = false; break end end
+    end
+    local parts = {}
+    if is_arr then
+      for i = 1, n do parts[#parts + 1] = json_val(v[i], depth + 1) end
+      return "[" .. table.concat(parts, ",") .. "]"
+    else
+      local ks = {}
+      for k in pairs(v) do
+        if type(v[k]) ~= "function" and type(v[k]) ~= "userdata" then ks[#ks + 1] = k end
+      end
+      table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
+      for i = 1, #ks do
+        local k = ks[i]
+        parts[#parts + 1] = json_str(tostring(k)) .. ":" .. json_val(v[k], depth + 1)
+      end
+      return "{" .. table.concat(parts, ",") .. "}"
     end
   end
+  return json_str(tostring(v))
 end
+
+local used_build_ids = c.used_build_ids
+local ranchs_list = c.ranchs_list
+local home_hub_guids = c.home_hub_guids
+local home_stationed_count = c.home_stationed_count
+local home_stationed_limit = c.home_stationed_limit
+local box_names = c.box_names
+local box_used = c.box_used
+local box_count = c.box_count
+local box_limit = c.box_limit
+local egg_count = c.egg_count
+local pets = c.pets
+local species_map = c.species_map
 
 table.sort(pets, function(a, b)
   if a.box_index ~= b.box_index then return a.box_index < b.box_index end
@@ -1210,7 +1279,7 @@ function mod.on_tick(ctx, dt)
   local interval = ctx.setting("refresh_sec", 10)
   if type(interval) ~= "number" or interval < 5 then interval = 10 end
 
-  if step >= 2 then
+  if step >= 4 then
     if not auto_on then return end
     elapsed = elapsed + math.min(dt or 0, 1)
     if elapsed < interval then return end
@@ -1222,7 +1291,7 @@ function mod.on_tick(ctx, dt)
   local lm = g.find("Lens.Framework.Managers", "LuaManager")
   if not lm then
     ctx.report("failed", "未找到 LuaManager")
-    step = 2
+    step = 4
     return
   end
 
@@ -1233,13 +1302,13 @@ function mod.on_tick(ctx, dt)
     local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_EXPORT)
     if not ok or not arr then
       ctx.report("failed", "背包导出失败: " .. tostring(arr))
-      step = 2
+      step = 4
       return
     end
     local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
     if not ok_val or type(res) ~= "string" or #res == 0 then
       ctx.report("failed", "读取背包结果失败: " .. tostring(res))
-      step = 2
+      step = 4
       return
     end
     if res ~= last_inv then
@@ -1254,7 +1323,32 @@ function mod.on_tick(ctx, dt)
   end
 
   if step == 1 then
-    local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_EXPORT)
+    local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_INIT)
+    if not ok or not arr then
+      ctx.report("active", last_summary .. "（奇波初始化失败: " .. tostring(arr) .. "）")
+      step = 4
+      return
+    end
+    step = 2
+    return
+  end
+
+  if step == 2 then
+    local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_BATCH)
+    if not ok or not arr then
+      ctx.report("active", last_summary .. "（奇波分批读取失败: " .. tostring(arr) .. "）")
+      step = 4
+      return
+    end
+    local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
+    if not ok_val or res == "done" then
+      step = 3
+    end
+    return
+  end
+
+  if step == 3 then
+    local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_FINISH)
     if ok and arr then
       local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
       if ok_val and type(res) == "string" and #res > 0 then
@@ -1271,17 +1365,17 @@ function mod.on_tick(ctx, dt)
         if changed then
           ctx.log("synced #" .. export_count .. " " .. last_summary .. " pets=" .. pet_cnt)
         end
-        step = 2
+        step = 4
         return
       end
     end
     ctx.report("active", last_summary .. "（奇波导出失败: " .. tostring(arr) .. "）")
-    step = 2
+    step = 4
   end
 end
 
 function mod.on_stop(ctx)
-  step = 2
+  step = 4
   return true
 end
 
