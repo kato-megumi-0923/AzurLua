@@ -132,8 +132,8 @@ namespace AzLua {
             var detailLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,BackColor=UiStyle.CardBg};
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(32)));
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(32)));
-            detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(98)));
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent,42));
+            detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent,58));
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(46)));
 
             detailTitle.Dock=DockStyle.Fill;detailTitle.Font=new Font("Microsoft YaHei UI",12.5f,FontStyle.Bold);detailTitle.ForeColor=UiStyle.TextMain;detailTitle.AutoEllipsis=true;detailTitle.BackColor=UiStyle.CardBg;
@@ -145,11 +145,12 @@ namespace AzLua {
             subBar.Controls.Add(detailBadge);subBar.Controls.Add(detailSub);
             detailLayout.Controls.Add(subBar,0,1);
 
-            detailDesc.Dock=DockStyle.Fill;detailDesc.Multiline=true;detailDesc.ReadOnly=true;detailDesc.BorderStyle=BorderStyle.None;detailDesc.BackColor=UiStyle.CardBg;detailDesc.ForeColor=UiStyle.TextSub;detailDesc.ScrollBars=ScrollBars.None;detailDesc.Margin=new Padding(0,UiStyle.S(10),0,UiStyle.S(8));detailDesc.Font=new Font("Microsoft YaHei UI",9.5f);
+            detailDesc.Dock=DockStyle.Fill;detailDesc.Multiline=true;detailDesc.ReadOnly=true;detailDesc.WordWrap=true;detailDesc.BorderStyle=BorderStyle.None;detailDesc.BackColor=UiStyle.CardBg;detailDesc.ForeColor=UiStyle.TextSub;detailDesc.ScrollBars=ScrollBars.Vertical;detailDesc.Margin=new Padding(0,UiStyle.S(10),0,UiStyle.S(8));detailDesc.Font=new Font("Microsoft YaHei UI",9.5f);
             detailLayout.Controls.Add(detailDesc,0,2);
 
-            var metaWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.S(8),FillColor=UiStyle.CanvasBg,StrokeColor=UiStyle.Divider,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(12),UiStyle.S(10),UiStyle.S(12),UiStyle.S(10)),Margin=new Padding(0,0,0,UiStyle.S(10))};
-            detailMeta.Dock=DockStyle.Fill;detailMeta.Multiline=true;detailMeta.ReadOnly=true;detailMeta.BorderStyle=BorderStyle.None;detailMeta.BackColor=UiStyle.CanvasBg;detailMeta.ForeColor=UiStyle.TextMuted;detailMeta.Font=new Font("Microsoft YaHei UI",8.5f);
+            var metaWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.S(8),FillColor=UiStyle.CanvasBg,StrokeColor=UiStyle.Divider,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(12),UiStyle.S(10),UiStyle.S(8),UiStyle.S(10)),Margin=new Padding(0,0,0,UiStyle.S(10))};
+            detailMeta.Dock=DockStyle.Fill;detailMeta.Multiline=true;detailMeta.ReadOnly=true;detailMeta.WordWrap=true;detailMeta.ScrollBars=ScrollBars.Vertical;detailMeta.BorderStyle=BorderStyle.None;detailMeta.BackColor=UiStyle.CanvasBg;detailMeta.ForeColor=UiStyle.TextMuted;detailMeta.Font=new Font("Microsoft YaHei UI",8.5f);
+            detailMeta.DoubleClick+=(s,e)=>{if(!String.IsNullOrWhiteSpace(detailMeta.Text))SoftMessageBox.Show(this,detailMeta.Text,detailTitle.Text+" · 运行回执");};
             metaWrap.Controls.Add(detailMeta);
             detailLayout.Controls.Add(metaWrap,0,3);
 
@@ -423,10 +424,12 @@ namespace AzLua {
             if(s!=null&&(s.state=="active"||s.state=="ready"||s.state=="running"))detailBadge.SetPill(stText,UiStyle.GreenSoft,UiStyle.GreenText);
             else if(s!=null&&(s.state=="failed"||s.state=="stop_failed"||s.state=="blocked"))detailBadge.SetPill(stText,UiStyle.RedSoft,UiStyle.RedText);
             else detailBadge.SetPill(stText,UiStyle.GraySoft,UiStyle.TextMuted);
-            detailDesc.Text=String.IsNullOrWhiteSpace(mod.Description)?"暂无模组描述。":mod.Description;
+            string nextDesc=String.IsNullOrWhiteSpace(mod.Description)?"暂无模组描述。":mod.Description;
+            if(detailDesc.Text!=nextDesc)detailDesc.Text=nextDesc;
             string deps=mod.Depends==null||mod.Depends.Length==0?"无":String.Join(", ",mod.Depends);
             string receipt=s==null?"尚无当前会话回执":State(s.state)+(String.IsNullOrEmpty(s.message)?"":"："+s.message);
-            detailMeta.Text="入口脚本："+mod.Entry+Environment.NewLine+"模组依赖："+deps+Environment.NewLine+"运行回执："+receipt;
+            string nextMeta="入口脚本："+mod.Entry+Environment.NewLine+"模组依赖："+deps+Environment.NewLine+"运行回执："+receipt;
+            if(detailMeta.Text!=nextMeta)detailMeta.Text=nextMeta;
         }
 
         void Import(){using(var d=new OpenFileDialog{Filter="Lua 模组包|*.zip",CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){var mod=store.Import(d.FileName);RefreshMods();Report("已导入 "+mod.Name+"，当前关闭，可勾选启用。");}}

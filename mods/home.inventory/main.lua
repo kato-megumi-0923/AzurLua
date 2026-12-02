@@ -310,7 +310,35 @@ local pet_to_build = {}
 local used_build_ids = {}
 local ranchs_list = {}
 local pet_to_ranch = {}
+local home_hub_guids = {}
+local home_hub_set = {}
+local home_stationed_count = 0
+local home_stationed_limit = 0
 if type(L_HomeStore) == "table" then
+  local okCur, curNum = pcall(function() return L_HomeStore:getCurPetStationedNum() end)
+  if okCur and type(curNum) == "number" then home_stationed_count = curNum end
+  local okMax, maxNum = pcall(function() return L_HomeStore:getUnlockedPetStationedNum() end)
+  if okMax and type(maxNum) == "number" then home_stationed_limit = maxNum end
+  local okHub, hubList = pcall(function() return L_HomeStore:getHomeHubStationedPetGuidList() end)
+  if okHub and hubList ~= nil then
+    if type(hubList) == "table" then
+      for _, hg in pairs(hubList) do
+        local s = tostring(hg)
+        if s ~= "0" and not home_hub_set[s] then home_hub_set[s] = true; home_hub_guids[#home_hub_guids + 1] = s end
+      end
+    else
+      local okC, cnt = pcall(function() return hubList.Count end)
+      if okC and type(cnt) == "number" and cnt > 0 then
+        for hi = 0, cnt - 1 do
+          local okI, hg = pcall(function() return hubList[hi] end)
+          if okI and hg ~= nil and tostring(hg) ~= "0" then
+            local s = tostring(hg)
+            if not home_hub_set[s] then home_hub_set[s] = true; home_hub_guids[#home_hub_guids + 1] = s end
+          end
+        end
+      end
+    end
+  end
   local okCs, cs = pcall(function() return L_HomeStore:getCsHomeStore() end)
   if okCs and cs ~= nil then
     local okB, dict = pcall(function() return cs:GetBuildDatas() end)
@@ -512,6 +540,7 @@ if type(L_PetStore) == "table" then
         local feature_id = tonumber(p.feature) or 0
         local pet_talent_id = tonumber(p.petTalentId) or 0
         local panel_attrs = nil
+        local grade_rank = 0
         local function extract_nonzero_map(tbl)
           if type(tbl) ~= "table" then return nil end
           local m, ok_any = {}, false
@@ -521,13 +550,18 @@ if type(L_PetStore) == "table" then
           end
           return ok_any and m or nil
         end
-        for _, fn_name in ipairs({ "getPetPropertyMap", "getPetProperty", "getPetProperty_New", "getPetOriginalProperty_New" }) do
-          if not panel_attrs and type(L_PetStore[fn_name]) == "function" then
+        for _, fn_name in ipairs({ "getPetProperty", "getPetProperty_New", "getPetPropertyMap", "getPetOriginalProperty_New" }) do
+          if (not panel_attrs or grade_rank == 0) and type(L_PetStore[fn_name]) == "function" then
             local ok1, r1 = pcall(L_PetStore[fn_name], L_PetStore, p)
-            panel_attrs = ok1 and extract_nonzero_map(r1) or nil
-            if not panel_attrs and p.guid then
-              local ok2, r2 = pcall(L_PetStore[fn_name], L_PetStore, p.guid)
-              panel_attrs = ok2 and extract_nonzero_map(r2) or nil
+            local got = ok1 and extract_nonzero_map(r1) or nil
+            if not got and p.guid then
+              ok1, r1 = pcall(L_PetStore[fn_name], L_PetStore, p.guid)
+              got = ok1 and extract_nonzero_map(r1) or nil
+            end
+            if got and not panel_attrs then panel_attrs = got end
+            if ok1 and type(r1) == "table" and grade_rank == 0 then
+              local gr = tonumber(r1.gradeRank)
+              if gr and gr > 0 then grade_rank = gr end
             end
           end
         end
@@ -559,6 +593,37 @@ if type(L_PetStore) == "table" then
         local ranch_role = ri and ri.role or ""
         local ranch_slot = ri and ri.slot or 0
 
+        local work_status = tonumber(p.work_status) or 0
+        local work_pause = p.work_pause == true
+        local capacity_id = tonumber(p.capacity_id) or 0
+        local show_build_guid = tonumber(p.show_build_guid) or 0
+        local in_home_hub = home_hub_set[guid] == true or work_status == 7
+        if in_home_hub and not home_hub_set[guid] then
+          home_hub_set[guid] = true
+          home_hub_guids[#home_hub_guids + 1] = guid
+        end
+
+        local raw_speed = tonumber(p.speed) or 0
+        local mount_speed = 0
+        if type(L_MountManager) == "table" and type(L_MountManager.getMountSpeed) == "function" then
+          local okMs, ms = pcall(function() return L_MountManager:getMountSpeed(p.guid) end)
+          if (not okMs or type(ms) ~= "number" or ms <= 0) then
+            okMs, ms = pcall(function() return L_MountManager:getMountSpeed(p) end)
+          end
+          if okMs and type(ms) == "number" and ms > 0 then
+            mount_speed = ms
+          end
+        end
+        local mount_roulette_pos = tonumber(p.roulette_pos) or 0
+        local satiety = tonumber(p.satiety or p.satiety_val) or 0
+        local favor_lv = tonumber(p.favor_lv) or 0
+        local favor_val = tonumber(p.favor_val) or 0
+        local hero_id = (p.hero_id ~= nil and tostring(p.hero_id) ~= "0") and tostring(p.hero_id) or "0"
+        local catch_lv = tonumber(p.catchLevel) or 0
+        local catch_item = tonumber(p.catch_item) or 0
+        local mutation_times = tonumber(p.mutation_times) or 0
+        local mutation_info = type(p.mutation_info) == "table" and p.mutation_info or nil
+
         pets[#pets + 1] = {
           guid = guid,
           pet_id = pid,
@@ -566,6 +631,18 @@ if type(L_PetStore) == "table" then
           lv = lv,
           rank = rank,
           grade = grade,
+          grade_rank = grade_rank,
+          speed = raw_speed,
+          mount_speed = mount_speed,
+          mount_roulette_pos = mount_roulette_pos,
+          satiety = satiety,
+          favor_lv = favor_lv,
+          favor_val = favor_val,
+          hero_id = hero_id,
+          catch_lv = catch_lv,
+          catch_item = catch_item,
+          mutation_times = mutation_times,
+          mutation_info = mutation_info,
           special = special_val,
           color = color_val,
           is_flash = is_flash,
@@ -578,6 +655,11 @@ if type(L_PetStore) == "table" then
           work_build_guid = work_guid,
           work_build_id = work_build_id,
           work_block_id = work_block_id,
+          work_status = work_status,
+          work_pause = work_pause,
+          capacity_id = capacity_id,
+          show_build_guid = show_build_guid,
+          in_home_hub = in_home_hub,
           ranch_block_id = ranch_block_id,
           ranch_role = ranch_role,
           ranch_slot = ranch_slot,
@@ -630,15 +712,20 @@ local home_talents = {}
 local skill_info = {}
 local feature_names = {}
 local talent_grade_names = {}
+local comprehension_rank_names = {}
 local build_names = {}
+local catch_item_names = {}
+local hero_names = {}
 
--- 收集用到的 laborId、gene_id、talent_id、skill_id、feature_id、pet_talent_id
+-- 收集用到的 laborId、gene_id、talent_id、skill_id、feature_id、pet_talent_id、catch_item、hero_id
 local used_labors = {}
 local used_genes = {}
 local used_talents = {}
 local used_skills = {}
 local used_features = {}
 local used_grades = {}
+local used_catch_items = {}
+local used_heroes = {}
 for i = 1, #pets do
   local p = pets[i]
   if type(p.labor_info) == "table" then
@@ -668,6 +755,8 @@ for i = 1, #pets do
   end
   if p.feature_id and p.feature_id > 0 then used_features[p.feature_id] = true end
   if p.pet_talent_id and p.pet_talent_id > 0 then used_grades[p.pet_talent_id] = true end
+  if p.catch_item and p.catch_item > 0 then used_catch_items[p.catch_item] = true end
+  if p.hero_id and p.hero_id ~= "0" then used_heroes[p.hero_id] = true end
 end
 
 if type(L_GameTpl) == "table" then
@@ -731,23 +820,46 @@ if next(gene_names) == nil and type(L_GameTpl) == "table" then
   end
 end
 
--- 自动从 L_GameTpl 中发现能查到样本 ID 的配表并读取中文名/描述
-local function find_tpl_for_id(sample_id)
+-- 自动从 L_GameTpl 中发现能查到样本 ID 的配表并读取中文名/描述（按表名排序+校验，避免 pairs 顺序不稳定撞错表）
+local function find_tpl_for_id(sample_id, preferred_names, validator)
   if not sample_id or type(L_GameTpl) ~= "table" then return nil, nil end
+  if type(preferred_names) == "table" then
+    for _, pname in ipairs(preferred_names) do
+      local okFn, fn = pcall(function() return L_GameTpl[pname] end)
+      if okFn and type(fn) == "function" then
+        local okT, tpl = pcall(fn, L_GameTpl)
+        if okT and type(tpl) == "table" and type(tpl.getTplById) == "function" then
+          local okR, row = pcall(tpl.getTplById, tpl, sample_id)
+          if okR and row ~= nil and (not validator or validator(tpl, row)) then
+            return tpl, pname
+          end
+        end
+      end
+    end
+  end
   local mt = getmetatable(L_GameTpl)
   local sources = { L_GameTpl }
   if type(mt) == "table" and type(mt.__index) == "table" then sources[#sources + 1] = mt.__index end
+  local candidates = {}
+  local seen = {}
   for _, src in ipairs(sources) do
     for k, fn in pairs(src) do
-      if type(k) == "string" and type(fn) == "function" and k:sub(1, 3) == "get" and k:sub(-3) == "Tpl" then
+      if type(k) == "string" and type(fn) == "function" and not seen[k] and k:sub(1, 3) == "get" and k:sub(-3) == "Tpl" then
         local kl = k:lower()
-        if kl:find("talent") or kl:find("buff") or kl:find("skill") or kl:find("home") or kl:find("pet") or kl:find("gene") or kl:find("dna") or kl:find("labor") then
-          local okT, tpl = pcall(fn, L_GameTpl)
-          if okT and type(tpl) == "table" and type(tpl.getTplById) == "function" then
-            local okR, row = pcall(tpl.getTplById, tpl, sample_id)
-            if okR and row ~= nil then return tpl, k end
-          end
+        if not kl:find("duel") and (kl:find("talent") or kl:find("buff") or kl:find("skill") or kl:find("home") or kl:find("pet") or kl:find("gene") or kl:find("dna") or kl:find("labor")) then
+          seen[k] = true
+          candidates[#candidates + 1] = { name = k, fn = fn }
         end
+      end
+    end
+  end
+  table.sort(candidates, function(a, b) return a.name < b.name end)
+  for _, c in ipairs(candidates) do
+    local okT, tpl = pcall(c.fn, L_GameTpl)
+    if okT and type(tpl) == "table" and type(tpl.getTplById) == "function" then
+      local okR, row = pcall(tpl.getTplById, tpl, sample_id)
+      if okR and row ~= nil and (not validator or validator(tpl, row)) then
+        return tpl, c.name
       end
     end
   end
@@ -765,7 +877,14 @@ local function read_tpl_text(tpl, row, fn_list)
 end
 
 local sample_talent_id = next(used_talents)
-local talentTpl = find_tpl_for_id(sample_talent_id)
+local talentTpl = find_tpl_for_id(
+  sample_talent_id,
+  { "getHomeTalentTpl", "getPetHomeTalentTpl", "getHomePetTalentTpl", "getTalentTpl" },
+  function(tpl, row)
+    local nm = read_tpl_text(tpl, row, { "getTalentName", "getName", "getBuffName", "getSkillName", "getTitle" })
+    return #nm > 0 and not nm:match("^%d+$")
+  end
+)
 if talentTpl then
   for tid in pairs(used_talents) do
     local okR, row = pcall(talentTpl.getTplById, talentTpl, tid)
@@ -786,7 +905,7 @@ end
 
 -- 技能名称、描述与冷却 (skillTpl + skillLevelTpl)
 local sample_skill_id = next(used_skills)
-local skillTpl = find_tpl_for_id(sample_skill_id)
+local skillTpl = find_tpl_for_id(sample_skill_id, { "getSkillTpl", "getPetSkillTpl" })
 local skillLvTpl = nil
 if type(L_GameTpl) == "table" and type(L_GameTpl.getSkillLevelTpl) == "function" then
   local okSL, t = pcall(function() return L_GameTpl:getSkillLevelTpl() end)
@@ -828,7 +947,7 @@ end
 
 -- 基因中文名、品质、评分与效果描述（通过 geneTpl:getSkill -> skillLevelTpl 查效果文案）
 local sample_gene_id = next(used_genes)
-local geneTpl = find_tpl_for_id(sample_gene_id)
+local geneTpl = find_tpl_for_id(sample_gene_id, { "getPetDna", "getPetDnaTpl", "getPetGeneTpl", "getGeneTpl" })
 if geneTpl then
   for gid in pairs(used_genes) do
     local okR, row = pcall(geneTpl.getTplById, geneTpl, gid)
@@ -871,7 +990,7 @@ if type(L_GameTpl) == "table" then
     end
   end
 
-  -- 综合资质档位字典 (pet_talent_id 1~6 -> row.name + row.grade)
+  -- 综合资质与六维评级档位字典 (1~12 全量扫描 -> row.name + row.grade)
   for _, mname in ipairs({ "getPetTalentGradeTpl", "getPetGradeTpl", "getPetTalentTpl" }) do
     if type(L_GameTpl[mname]) == "function" then
       local okT, t = pcall(function() return L_GameTpl[mname](L_GameTpl) end)
@@ -879,13 +998,23 @@ if type(L_GameTpl) == "table" then
     end
   end
   if gradeTpl then
-    for gid in pairs(used_grades) do
+    for gid = 1, 12 do
       local okR, row = pcall(gradeTpl.getTplById, gradeTpl, gid)
       if okR and type(row) == "table" then
         local gnm = tostring(row.name or "")
-        talent_grade_names[tostring(gid)] = { name = gnm, range = row.grade }
+        if #gnm > 0 then
+          talent_grade_names[tostring(gid)] = { name = gnm, range = row.grade }
+        end
       end
     end
+  end
+
+  -- 六维单维评级字典 (comprehension[].level / six_dim_level[].currentLevel: 1~9 -> F~SSS)
+  local fallback_ranks = { "F", "E", "D", "C", "B", "A", "S", "SS", "SSS" }
+  for lv = 1, 9 do
+    local k = tostring(lv)
+    local from_tpl = talent_grade_names[k] and talent_grade_names[k].name or ""
+    comprehension_rank_names[k] = (#from_tpl > 0) and from_tpl or fallback_ranks[lv]
   end
 
   -- 家园建筑名称字典 (build_id)
@@ -905,6 +1034,88 @@ if type(L_GameTpl) == "table" then
       end
     end
   end
+
+  -- 星结卡名称字典 (catch_item -> CommonItemTpl)
+  local okCI, ciTpl = pcall(function() return L_GameTpl:getCommonItemTpl() end)
+  if okCI and ciTpl then
+    for cid in pairs(used_catch_items) do
+      local okR, row = pcall(ciTpl.getTplById, ciTpl, cid)
+      if okR and row ~= nil then
+        local cnm = read_tpl_text(ciTpl, row, { "getName", "getItemName", "getTitle" })
+        if #cnm > 0 then catch_item_names[tostring(cid)] = cnm end
+      end
+    end
+  end
+
+  -- 角色名称字典 (hero_id/GUID -> {config_id, name})
+  local heroTpl = nil
+  for _, mname in ipairs({ "getHeroTpl", "getHeroInfoTpl", "getRoleTpl" }) do
+    if type(L_GameTpl[mname]) == "function" then
+      local okT, t = pcall(function() return L_GameTpl[mname](L_GameTpl) end)
+      if okT and t then heroTpl = t; break end
+    end
+  end
+  local hero_by_guid = {}
+  local function record_hero(h, fallback_key)
+    if h == nil then return end
+    local hg = nil
+    if type(L_HeroStore) == "table" and type(L_HeroStore.getHeroGuid) == "function" then
+      local okG, gv = pcall(L_HeroStore.getHeroGuid, L_HeroStore, h)
+      if okG and gv ~= nil and tostring(gv) ~= "0" then hg = tostring(gv) end
+    end
+    if not hg then
+      local okF, fv = pcall(function() return h.guid or h.hero_id or h.id end)
+      if okF and fv ~= nil and tostring(fv) ~= "0" then hg = tostring(fv) end
+    end
+    if not hg and fallback_key ~= nil and tostring(fallback_key) ~= "0" then
+      hg = tostring(fallback_key)
+    end
+    if hg then hero_by_guid[hg] = h end
+  end
+  if type(L_HeroStore) == "table" and type(L_HeroStore.getAllHero) == "function" then
+    local okH, hlist = pcall(L_HeroStore.getAllHero, L_HeroStore)
+    if okH and hlist ~= nil then
+      if type(hlist) == "table" then
+        for k, h in pairs(hlist) do record_hero(h, k) end
+      else
+        local okE, e = pcall(function() return hlist:GetEnumerator() end)
+        if okE and e ~= nil then
+          while e:MoveNext() do
+            local cur = e.Current
+            local okKV, k, v = pcall(function() return cur.Key, cur.Value end)
+            if okKV and v ~= nil then record_hero(v, k) else record_hero(cur, nil) end
+          end
+          pcall(function() e:Dispose() end)
+        end
+      end
+    end
+  end
+  for hguid in pairs(used_heroes) do
+    local h = hero_by_guid[hguid]
+    if h == nil and type(L_HeroStore) == "table" and type(L_HeroStore.getHero) == "function" then
+      local okH, hv = pcall(L_HeroStore.getHero, L_HeroStore, tonumber(hguid) or hguid)
+      if okH and hv ~= nil then h = hv end
+    end
+    local cfg_id = 0
+    if h ~= nil then
+      if type(L_HeroStore) == "table" and type(L_HeroStore.getHeroConfigId) == "function" then
+        local okC, cv = pcall(L_HeroStore.getHeroConfigId, L_HeroStore, h)
+        if okC and type(cv) == "number" and cv > 0 then cfg_id = cv end
+      end
+      if cfg_id == 0 then
+        local okF, fv = pcall(function() return h.configId or h.config_id or h.heroConfigId or h.hero_config_id or h.heroId or h.id end)
+        if okF and type(fv) == "number" and fv > 0 then cfg_id = fv end
+      end
+    end
+    local hname = ""
+    if cfg_id > 0 and heroTpl then
+      local okR, row = pcall(heroTpl.getTplById, heroTpl, cfg_id)
+      if okR and row ~= nil then
+        hname = read_tpl_text(heroTpl, row, { "getName", "getHeroName", "getTitle" })
+      end
+    end
+    hero_names[hguid] = { config_id = cfg_id, name = hname }
+  end
 end
 
 local out = {}
@@ -918,7 +1129,13 @@ out[#out + 1] = '  "gene_names": ' .. json_val(gene_names) .. ','
 out[#out + 1] = '  "gene_desc": ' .. json_val(gene_desc) .. ','
 out[#out + 1] = '  "feature_names": ' .. json_val(feature_names) .. ','
 out[#out + 1] = '  "talent_grade_names": ' .. json_val(talent_grade_names) .. ','
+out[#out + 1] = '  "comprehension_rank_names": ' .. json_val(comprehension_rank_names or {}) .. ','
 out[#out + 1] = '  "build_names": ' .. json_val(build_names) .. ','
+out[#out + 1] = '  "catch_item_names": ' .. json_val(catch_item_names) .. ','
+out[#out + 1] = '  "hero_names": ' .. json_val(hero_names) .. ','
+out[#out + 1] = '  "home_stationed_count": ' .. home_stationed_count .. ','
+out[#out + 1] = '  "home_stationed_limit": ' .. home_stationed_limit .. ','
+out[#out + 1] = '  "home_hub_pet_guids": ' .. json_val(home_hub_guids) .. ','
 out[#out + 1] = '  "ranchs": ' .. json_val(ranchs_list) .. ','
 out[#out + 1] = '  "total_pets": ' .. #pets .. ','
 out[#out + 1] = '  "unique_species": ' .. #species .. ','
@@ -957,13 +1174,17 @@ for i = 1, #pets do
   local p = pets[i]
   local comma = (i < #pets) and "," or ""
   out[#out + 1] = string.format(
-    '    {"guid": %s, "pet_id": %d, "name": %s, "lv": %d, "rank": %d, "grade": %d, "special": %d, "color": %d, "is_flash": %s, "is_color": %s, "is_special": %s, "is_lock": %s, "box_index": %d, "box_name": %s, "box_slot": %d, "work_build_guid": %d, "work_build_id": %d, "work_block_id": %d, "ranch_block_id": %d, "ranch_role": %s, "ranch_slot": %d, "comprehension": %s, "six_dim_level": %s, "panel_attrs": %s, "labor_info": %s, "talent_ids": %s, "pet_talent_id": %d, "feature_id": %d, "skills": %s, "genes": %s}%s',
-    json_str(p.guid), p.pet_id, json_str(p.name), p.lv, p.rank, p.grade, p.special, p.color,
+    '    {"guid": %s, "pet_id": %d, "name": %s, "lv": %d, "rank": %d, "grade": %d, "grade_rank": %d, "speed": %s, "mount_speed": %s, "mount_roulette_pos": %d, "satiety": %s, "favor_lv": %d, "favor_val": %s, "hero_id": %s, "catch_lv": %d, "catch_item": %d, "mutation_times": %d, "mutation_info": %s, "special": %d, "color": %d, "is_flash": %s, "is_color": %s, "is_special": %s, "is_lock": %s, "box_index": %d, "box_name": %s, "box_slot": %d, "work_build_guid": %s, "work_build_id": %d, "work_block_id": %d, "work_status": %d, "work_pause": %s, "capacity_id": %d, "show_build_guid": %s, "in_home_hub": %s, "ranch_block_id": %d, "ranch_role": %s, "ranch_slot": %d, "comprehension": %s, "six_dim_level": %s, "panel_attrs": %s, "labor_info": %s, "talent_ids": %s, "pet_talent_id": %d, "feature_id": %d, "skills": %s, "genes": %s}%s',
+    json_str(p.guid), math.floor(p.pet_id), json_str(p.name), math.floor(p.lv), math.floor(p.rank), math.floor(p.grade), math.floor(p.grade_rank),
+    json_val(p.speed), json_val(p.mount_speed), math.floor(p.mount_roulette_pos), json_val(p.satiety),
+    math.floor(p.favor_lv), json_val(p.favor_val), json_str(p.hero_id), math.floor(p.catch_lv), math.floor(p.catch_item), math.floor(p.mutation_times), json_val(p.mutation_info),
+    math.floor(p.special), math.floor(p.color),
     p.is_flash and "true" or "false", p.is_color and "true" or "false", p.is_special and "true" or "false", p.is_lock and "true" or "false",
-    p.box_index, json_str(p.box_name), p.box_slot, p.work_build_guid, p.work_build_id, p.work_block_id,
-    p.ranch_block_id, json_str(p.ranch_role), p.ranch_slot,
+    math.floor(p.box_index), json_str(p.box_name), math.floor(p.box_slot), json_val(p.work_build_guid), math.floor(p.work_build_id), math.floor(p.work_block_id),
+    math.floor(p.work_status), p.work_pause and "true" or "false", math.floor(p.capacity_id), json_val(p.show_build_guid), p.in_home_hub and "true" or "false",
+    math.floor(p.ranch_block_id), json_str(p.ranch_role), math.floor(p.ranch_slot),
     json_val(p.comprehension), json_val(p.six_dim_level), json_val(p.panel_attrs), json_val(p.labor_info),
-    json_val(p.talent_ids), p.pet_talent_id, p.feature_id, json_val(p.skills), json_val(p.genes), comma
+    json_val(p.talent_ids), math.floor(p.pet_talent_id), math.floor(p.feature_id), json_val(p.skills), json_val(p.genes), comma
   )
 end
 out[#out + 1] = "  ]"
@@ -985,7 +1206,7 @@ end
 function mod.on_tick(ctx, dt)
   if not ctx.world_ready() then return end
 
-  local auto_on = ctx.setting("auto_refresh", true)
+  local auto_on = ctx.setting("auto_refresh", false)
   local interval = ctx.setting("refresh_sec", 10)
   if type(interval) ~= "number" or interval < 5 then interval = 10 end
 
@@ -1054,7 +1275,7 @@ function mod.on_tick(ctx, dt)
         return
       end
     end
-    ctx.report("active", last_summary .. "（奇波导出失败）")
+    ctx.report("active", last_summary .. "（奇波导出失败: " .. tostring(arr) .. "）")
     step = 2
   end
 end

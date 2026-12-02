@@ -8,7 +8,7 @@
       "type": "checkbox",
       "label": "开启定时自动刷新",
       "description": "开启后在游戏运行期间按下方间隔静默同步最新数据；关闭则仅在进入大世界时导出一次。",
-      "default": true
+      "default": false
     },
     {
       "key": "refresh_sec",
