@@ -785,6 +785,69 @@ local comprehension_rank_names = {}
 local build_names = {}
 local catch_item_names = {}
 local hero_names = {}
+local pet_catalog = {}
+
+-- 读取已解锁的奇波图鉴 (L_CatalogStore:getAllCatalog)
+if type(L_CatalogStore) == "table" then
+  local okC, allC = pcall(function() return L_CatalogStore:getAllCatalog() end)
+  if okC and type(allC) == "table" then
+    local cmap = type(allC.petCatalogMap) == "table" and allC.petCatalogMap or {}
+    local cdetail = type(allC.petCatalog) == "table" and allC.petCatalog or {}
+    local seen_cid = {}
+    local function add_cat(pid_raw)
+      local pid = tonumber(pid_raw)
+      if not pid or pid <= 0 or seen_cid[pid] then return end
+      seen_cid[pid] = true
+      local st = tonumber(cmap[pid] or cmap[tostring(pid)]) or 0
+      local dt = cdetail[pid] or cdetail[tostring(pid)]
+      local entry = {
+        pet_id = pid,
+        status = st,
+        lv = 0,
+        exp = 0,
+        rewarded_lv = 0,
+        obtain_count = 0,
+        report_reward_times = 0,
+        star_colors = {},
+        tasks = {}
+      }
+      if type(dt) == "table" then
+        entry.lv = tonumber(dt.lv) or 0
+        entry.exp = tonumber(dt.exp) or 0
+        entry.rewarded_lv = tonumber(dt.rewardedLv) or 0
+        entry.obtain_count = tonumber(dt.obtainCount) or 0
+        entry.report_reward_times = tonumber(dt.reportRewardTimes) or 0
+        if type(dt.starColors) == "table" then
+          local sc = {}
+          for _, v in pairs(dt.starColors) do
+            local nv = tonumber(v)
+            if nv and nv > 0 then sc[#sc + 1] = nv end
+          end
+          table.sort(sc)
+          entry.star_colors = sc
+        end
+        if type(dt.tasks) == "table" then
+          local ts = {}
+          for _, t in pairs(dt.tasks) do
+            if type(t) == "table" then
+              ts[#ts + 1] = {
+                task_id = tonumber(t.task_id) or 0,
+                count = tonumber(t.count) or 0,
+                complete = t.complete == true
+              }
+            end
+          end
+          table.sort(ts, function(a, b) return a.task_id < b.task_id end)
+          entry.tasks = ts
+        end
+      end
+      pet_catalog[#pet_catalog + 1] = entry
+    end
+    for k in pairs(cmap) do add_cat(k) end
+    for k in pairs(cdetail) do add_cat(k) end
+    table.sort(pet_catalog, function(a, b) return a.pet_id < b.pet_id end)
+  end
+end
 
 -- 收集用到的 laborId、gene_id、talent_id、skill_id、feature_id、pet_talent_id、catch_item、hero_id
 local used_labors = {}
@@ -1205,6 +1268,8 @@ out[#out + 1] = '  "hero_names": ' .. json_val(hero_names) .. ','
 out[#out + 1] = '  "home_stationed_count": ' .. home_stationed_count .. ','
 out[#out + 1] = '  "home_stationed_limit": ' .. home_stationed_limit .. ','
 out[#out + 1] = '  "home_hub_pet_guids": ' .. json_val(home_hub_guids) .. ','
+out[#out + 1] = '  "pet_catalog_count": ' .. #pet_catalog .. ','
+out[#out + 1] = '  "pet_catalog": ' .. json_val(pet_catalog) .. ','
 out[#out + 1] = '  "ranchs": ' .. json_val(ranchs_list) .. ','
 out[#out + 1] = '  "total_pets": ' .. #pets .. ','
 out[#out + 1] = '  "unique_species": ' .. #species .. ','

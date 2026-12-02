@@ -38,6 +38,7 @@
 - **战斗与培养数据**：六维面板（`panel_attrs`）、六维资质（`comprehension` / `six_dim_level`）、技能（`skills`）、基因词条（`genes`）、特性（`feature_id`）、家园天赋（`talent_ids`）
 - **骑乘与状态**：个体面板骑乘速度（`mount_speed`）、速度系数（`speed`）、坐骑轮盘位置（`mount_roulette_pos`）、饱食度（`satiety`）
 - **家园与牧场状态**：建筑驻扎（`work_build_id`）、劳作状态（`work_status` / `work_pause`）、家园中心自由劳作（`in_home_hub`、`home_stationed_count` / `home_stationed_limit`、`home_hub_pet_guids`）、展示台驻扎（`show_build_guid`）、牧场区块与产出/采集角色（`ranch_block_id` / `ranch_role` / `ranch_slot`、`ranchs`）
+- **已开奇波图鉴**：`pet_catalog_count` 与 `pet_catalog`（全部已解锁图鉴的奇波，含解锁状态、研究等级/经验、历史累计获取次数、已解锁星彩款式 `star_colors` 与图鉴任务进度）
 - **内置中文字典**：顶层已附带 `six_dim_names`、`labor_names`、`home_talents`、`skill_info`、`gene_names`、`gene_desc`、`feature_names`、`talent_grade_names`、`comprehension_rank_names`、`build_names`、`catch_item_names`、`hero_names`，可直接用于前端或工具解析。
 
 ---
