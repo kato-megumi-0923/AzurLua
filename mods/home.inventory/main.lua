@@ -304,8 +304,10 @@ local function json_val(v, depth)
   return json_str(tostring(v))
 end
 
--- 先建立 建筑GUID -> {build_id, block_id} 映射，用于标注奇波驻扎在哪个家园建筑
+-- 先建立 建筑GUID -> {build_id, block_id} 与 奇波GUID -> 驻扎建筑 映射
 local build_info = {}
+local pet_to_build = {}
+local used_build_ids = {}
 if type(L_HomeStore) == "table" then
   local okCs, cs = pcall(function() return L_HomeStore:getCsHomeStore() end)
   if okCs and cs ~= nil then
@@ -319,7 +321,23 @@ if type(L_HomeStore) == "table" then
           pcall(function() gid = tonumber(b.guid) or 0 end)
           pcall(function() bid = tonumber(b.buildId) or 0 end)
           pcall(function() blk = tonumber(b.blockId) or 0 end)
-          if gid > 0 then build_info[gid] = { build_id = bid, block_id = blk } end
+          if gid > 0 then
+            local info = { build_guid = gid, build_id = bid, block_id = blk }
+            build_info[gid] = info
+            if bid > 0 then used_build_ids[bid] = true end
+            local okP, pg = pcall(function() return b.petGuid end)
+            if okP and pg ~= nil and tostring(pg) ~= "0" then pet_to_build[tostring(pg)] = info end
+            local okS, sl = pcall(function() return b.stationedPetGuidList end)
+            if okS and sl ~= nil then
+              local okC, cnt = pcall(function() return sl.Count end)
+              if okC and type(cnt) == "number" and cnt > 0 then
+                for si = 0, cnt - 1 do
+                  local okI, spg = pcall(function() return sl[si] end)
+                  if okI and spg ~= nil and tostring(spg) ~= "0" then pet_to_build[tostring(spg)] = info end
+                end
+              end
+            end
+          end
         end
         pcall(function() e:Dispose() end)
       end
@@ -384,21 +402,44 @@ if type(L_PetStore) == "table" then
         if box_idx > 0 then box_used[box_idx] = (box_used[box_idx] or 0) + 1 end
 
         local is_lock = p.is_lock == true
+        local special_val = tonumber(p.special) or 0
+        local color_val = tonumber(p.color) or 0
         local is_flash, is_color, is_special = false, false, false
-        local okF, vf = pcall(function() return L_PetStore:getIsFlash(p) end)
-        if okF and vf == true then is_flash = true end
-        local okC, vc = pcall(function() return L_PetStore:getIsColor(p) end)
-        if okC and vc == true then is_color = true end
-        local okS, vs = pcall(function() return L_PetStore:getIsSpecial(p) end)
-        if okS and vs == true then is_special = true end
-        if not is_special and ((tonumber(p.special) or 0) > 0 or is_flash or is_color) then is_special = true end
+        for _, arg in ipairs({ p.guid, p }) do
+          if not is_flash then
+            local okF, vf = pcall(function() return L_PetStore:getIsFlash(arg) end)
+            if okF and vf == true then is_flash = true end
+          end
+          if not is_color then
+            local okC, vc = pcall(function() return L_PetStore:getIsColor(arg) end)
+            if okC and vc == true then is_color = true end
+          end
+          if not is_special then
+            local okS, vs = pcall(function() return L_PetStore:getIsSpecial(arg) end)
+            if okS and vs == true then is_special = true end
+          end
+        end
+        if not is_flash and (special_val == 2 or special_val == 3) then is_flash = true end
+        if not is_color and (color_val > 0 or special_val == 1 or special_val == 3) then is_color = true end
+        if not is_special and (special_val > 0 or color_val > 0 or is_flash or is_color) then is_special = true end
 
-        local work_guid = 0
-        local okW, wg = pcall(function() return L_PetStore:getWorkBuildingGuid(p) end)
-        if okW and type(wg) == "number" then work_guid = wg end
-        local bi = work_guid > 0 and build_info[work_guid] or nil
-        local work_build_id = bi and bi.build_id or 0
-        local work_block_id = bi and bi.block_id or 0
+        local work_guid, work_build_id, work_block_id = 0, 0, 0
+        local bi = pet_to_build[guid]
+        if bi then
+          work_guid = bi.build_guid or 0
+          work_build_id = bi.build_id or 0
+          work_block_id = bi.block_id or 0
+        else
+          local okW, wg = pcall(function() return L_PetStore:getWorkBuildingGuid(p.guid) end)
+          if not okW or type(wg) ~= "number" or wg == 0 then
+            okW, wg = pcall(function() return L_PetStore:getWorkBuildingGuid(p) end)
+          end
+          if okW and type(wg) == "number" and wg > 0 then
+            work_guid = wg
+            local bi2 = build_info[work_guid]
+            if bi2 then work_build_id = bi2.build_id or 0; work_block_id = bi2.block_id or 0 end
+          end
+        end
 
         local comp_raw = type(p.comprehension) == "table" and p.comprehension or nil
         if not comp_raw then
@@ -454,6 +495,17 @@ if type(L_PetStore) == "table" then
           if ok_any then panel_attrs = tmp end
         end
 
+        local skills = nil
+        if type(p.skills) == "table" and next(p.skills) ~= nil then
+          skills = p.skills
+        elseif type(p.skillSlotInfo) == "table" and next(p.skillSlotInfo) ~= nil then
+          skills = p.skillSlotInfo
+        else
+          local okSk, sk = pcall(function() return L_PetStore:getPetSkills(p.guid) end)
+          if not okSk or type(sk) ~= "table" then okSk, sk = pcall(function() return L_PetStore:getPetSkills(p) end) end
+          if okSk and type(sk) == "table" then skills = sk end
+        end
+
         pets[#pets + 1] = {
           guid = guid,
           pet_id = pid,
@@ -461,6 +513,8 @@ if type(L_PetStore) == "table" then
           lv = lv,
           rank = rank,
           grade = grade,
+          special = special_val,
+          color = color_val,
           is_flash = is_flash,
           is_color = is_color,
           is_special = is_special,
@@ -478,6 +532,7 @@ if type(L_PetStore) == "table" then
           talent_ids = talent_ids,
           pet_talent_id = pet_talent_id,
           feature_id = feature_id,
+          skills = skills,
           genes = genes
         }
 
@@ -514,12 +569,20 @@ end)
 local six_dim_names = {}
 local labor_names = {}
 local gene_names = {}
+local gene_desc = {}
 local home_talents = {}
+local skill_info = {}
+local feature_names = {}
+local talent_grade_names = {}
+local build_names = {}
 
--- 收集用到的 laborId、gene_id、talent_id
+-- 收集用到的 laborId、gene_id、talent_id、skill_id、feature_id、pet_talent_id
 local used_labors = {}
 local used_genes = {}
 local used_talents = {}
+local used_skills = {}
+local used_features = {}
+local used_grades = {}
 for i = 1, #pets do
   local p = pets[i]
   if type(p.labor_info) == "table" then
@@ -537,6 +600,18 @@ for i = 1, #pets do
       if tonumber(tid) and tonumber(tid) > 0 then used_talents[tonumber(tid)] = true end
     end
   end
+  if type(p.skills) == "table" then
+    for _, sk in pairs(p.skills) do
+      if type(sk) == "number" and sk > 0 then
+        used_skills[sk] = true
+      elseif type(sk) == "table" then
+        local sid = tonumber(sk.skill_id or sk.skillId or sk.id) or 0
+        if sid > 0 then used_skills[sid] = true end
+      end
+    end
+  end
+  if p.feature_id and p.feature_id > 0 then used_features[p.feature_id] = true end
+  if p.pet_talent_id and p.pet_talent_id > 0 then used_grades[p.pet_talent_id] = true end
 end
 
 if type(L_GameTpl) == "table" then
@@ -653,15 +728,124 @@ if talentTpl then
   end
 end
 
-if next(gene_names) == nil then
-  local sample_gene_id = next(used_genes)
-  local geneTpl = find_tpl_for_id(sample_gene_id)
-  if geneTpl then
-    for gid in pairs(used_genes) do
-      local okR, row = pcall(geneTpl.getTplById, geneTpl, gid)
-      if okR and row ~= nil then
-        local nm = read_tpl_text(geneTpl, row, { "getGeneName", "getName", "getTitle", "getDnaName" })
+-- 技能名称、描述与冷却 (skillTpl + skillLevelTpl)
+local sample_skill_id = next(used_skills)
+local skillTpl = find_tpl_for_id(sample_skill_id)
+local skillLvTpl = nil
+if type(L_GameTpl) == "table" and type(L_GameTpl.getSkillLevelTpl) == "function" then
+  local okSL, t = pcall(function() return L_GameTpl:getSkillLevelTpl() end)
+  if okSL and type(t) == "table" then skillLvTpl = t end
+end
+
+local function lookup_skill_desc_cd(sid, slv)
+  if not skillLvTpl then return "", 0 end
+  local okR, lrow = pcall(function() return skillLvTpl:getTplById(sid, slv or 1) end)
+  if (not okR or not lrow) then
+    okR, lrow = pcall(function() return skillLvTpl:getTplById(sid) end)
+  end
+  if not okR or not lrow then return "", 0 end
+  local desc = read_tpl_text(skillLvTpl, lrow, { "getSkillDescribe", "getSkillDesc", "getDescribe", "getDesc", "getDescription", "getDes" })
+  local cd = 0
+  for _, fn in ipairs({ "getCd", "getCoolDown", "getSkillCd", "getCooldown" }) do
+    if type(skillLvTpl[fn]) == "function" then
+      local okC, cv = pcall(skillLvTpl[fn], skillLvTpl, lrow)
+      if okC and type(cv) == "number" then cd = cv; break end
+    end
+  end
+  if cd == 0 and type(lrow) == "table" then
+    cd = tonumber(lrow.cd or lrow.coolDown or lrow.skillCd) or 0
+  end
+  return desc, cd
+end
+
+if skillTpl then
+  for sid in pairs(used_skills) do
+    local okR, row = pcall(skillTpl.getTplById, skillTpl, sid)
+    if okR and row ~= nil then
+      local sname = read_tpl_text(skillTpl, row, { "getName", "getSkillName", "getTitle" })
+      local sdesc, scd = lookup_skill_desc_cd(sid, 1)
+      local elem = type(row) == "table" and row.skillElement or nil
+      skill_info[tostring(sid)] = { name = sname, desc = sdesc, cd = scd, element = elem }
+    end
+  end
+end
+
+-- 基因中文名、品质、评分与效果描述（通过 geneTpl:getSkill -> skillLevelTpl 查效果文案）
+local sample_gene_id = next(used_genes)
+local geneTpl = find_tpl_for_id(sample_gene_id)
+if geneTpl then
+  for gid in pairs(used_genes) do
+    local okR, row = pcall(geneTpl.getTplById, geneTpl, gid)
+    if okR and row ~= nil then
+      if not gene_names[tostring(gid)] then
+        local nm = read_tpl_text(geneTpl, row, { "getName", "getGeneName", "getTitle" })
         if #nm > 0 then gene_names[tostring(gid)] = nm end
+      end
+      local gdesc = ""
+      if type(geneTpl.getSkill) == "function" then
+        local okSk, gsid = pcall(geneTpl.getSkill, geneTpl, row)
+        if okSk and type(gsid) == "number" and gsid > 0 then
+          gdesc = lookup_skill_desc_cd(gsid, 1)
+        end
+      end
+      local rarity = type(row) == "table" and tonumber(row.rarity) or 0
+      local score = type(row) == "table" and tonumber(row.gradeScore) or 0
+      local gtype = type(row) == "table" and tonumber(row.type) or 0
+      gene_desc[tostring(gid)] = { desc = gdesc, rarity = rarity or 0, score = score or 0, type = gtype or 0 }
+    end
+  end
+end
+
+-- 奇波特性字典 (feature_id -> featTpl:getFeature)
+local featTpl, gradeTpl = nil, nil
+if type(L_GameTpl) == "table" then
+  for _, mname in ipairs({ "getPetFeatureTpl", "getFeatureTpl", "getPetPersonalityTpl" }) do
+    if type(L_GameTpl[mname]) == "function" then
+      local okT, t = pcall(function() return L_GameTpl[mname](L_GameTpl) end)
+      if okT and t then featTpl = t; break end
+    end
+  end
+  if featTpl then
+    for fid in pairs(used_features) do
+      local okR, row = pcall(featTpl.getTplById, featTpl, fid)
+      if okR and row ~= nil then
+        local fnm = read_tpl_text(featTpl, row, { "getFeature", "getFeatureName", "getTitle" })
+        feature_names[tostring(fid)] = { name = fnm }
+      end
+    end
+  end
+
+  -- 综合资质档位字典 (pet_talent_id 1~6 -> row.name + row.grade)
+  for _, mname in ipairs({ "getPetTalentGradeTpl", "getPetGradeTpl", "getPetTalentTpl" }) do
+    if type(L_GameTpl[mname]) == "function" then
+      local okT, t = pcall(function() return L_GameTpl[mname](L_GameTpl) end)
+      if okT and t then gradeTpl = t; break end
+    end
+  end
+  if gradeTpl then
+    for gid in pairs(used_grades) do
+      local okR, row = pcall(gradeTpl.getTplById, gradeTpl, gid)
+      if okR and type(row) == "table" then
+        local gnm = tostring(row.name or "")
+        talent_grade_names[tostring(gid)] = { name = gnm, range = row.grade }
+      end
+    end
+  end
+
+  -- 家园建筑名称字典 (build_id)
+  local bldTpl = nil
+  for _, mname in ipairs({ "getHomeBuildingTpl", "getHomeBuildTpl" }) do
+    if type(L_GameTpl[mname]) == "function" then
+      local okT, t = pcall(function() return L_GameTpl[mname](L_GameTpl) end)
+      if okT and t then bldTpl = t; break end
+    end
+  end
+  if bldTpl then
+    for bid in pairs(used_build_ids) do
+      local okR, row = pcall(bldTpl.getTplById, bldTpl, bid)
+      if okR and row ~= nil then
+        local bnm = read_tpl_text(bldTpl, row, { "getName", "getBuildName", "getBuildingName", "getTitle" })
+        if #bnm > 0 then build_names[tostring(bid)] = bnm end
       end
     end
   end
@@ -669,11 +853,16 @@ end
 
 local out = {}
 out[#out + 1] = "{"
-out[#out + 1] = '  "schema": 1,'
+out[#out + 1] = '  "schema": 2,'
 out[#out + 1] = '  "six_dim_names": ' .. json_val(six_dim_names) .. ','
 out[#out + 1] = '  "labor_names": ' .. json_val(labor_names) .. ','
 out[#out + 1] = '  "home_talents": ' .. json_val(home_talents) .. ','
+out[#out + 1] = '  "skill_info": ' .. json_val(skill_info) .. ','
 out[#out + 1] = '  "gene_names": ' .. json_val(gene_names) .. ','
+out[#out + 1] = '  "gene_desc": ' .. json_val(gene_desc) .. ','
+out[#out + 1] = '  "feature_names": ' .. json_val(feature_names) .. ','
+out[#out + 1] = '  "talent_grade_names": ' .. json_val(talent_grade_names) .. ','
+out[#out + 1] = '  "build_names": ' .. json_val(build_names) .. ','
 out[#out + 1] = '  "total_pets": ' .. #pets .. ','
 out[#out + 1] = '  "unique_species": ' .. #species .. ','
 out[#out + 1] = '  "box_count": ' .. box_count .. ','
@@ -711,12 +900,12 @@ for i = 1, #pets do
   local p = pets[i]
   local comma = (i < #pets) and "," or ""
   out[#out + 1] = string.format(
-    '    {"guid": %s, "pet_id": %d, "name": %s, "lv": %d, "rank": %d, "grade": %d, "is_flash": %s, "is_color": %s, "is_special": %s, "is_lock": %s, "box_index": %d, "box_name": %s, "box_slot": %d, "work_build_guid": %d, "work_build_id": %d, "work_block_id": %d, "comprehension": %s, "six_dim_level": %s, "panel_attrs": %s, "labor_info": %s, "talent_ids": %s, "pet_talent_id": %d, "feature_id": %d, "genes": %s}%s',
-    json_str(p.guid), p.pet_id, json_str(p.name), p.lv, p.rank, p.grade,
+    '    {"guid": %s, "pet_id": %d, "name": %s, "lv": %d, "rank": %d, "grade": %d, "special": %d, "color": %d, "is_flash": %s, "is_color": %s, "is_special": %s, "is_lock": %s, "box_index": %d, "box_name": %s, "box_slot": %d, "work_build_guid": %d, "work_build_id": %d, "work_block_id": %d, "comprehension": %s, "six_dim_level": %s, "panel_attrs": %s, "labor_info": %s, "talent_ids": %s, "pet_talent_id": %d, "feature_id": %d, "skills": %s, "genes": %s}%s',
+    json_str(p.guid), p.pet_id, json_str(p.name), p.lv, p.rank, p.grade, p.special, p.color,
     p.is_flash and "true" or "false", p.is_color and "true" or "false", p.is_special and "true" or "false", p.is_lock and "true" or "false",
     p.box_index, json_str(p.box_name), p.box_slot, p.work_build_guid, p.work_build_id, p.work_block_id,
     json_val(p.comprehension), json_val(p.six_dim_level), json_val(p.panel_attrs), json_val(p.labor_info),
-    json_val(p.talent_ids), p.pet_talent_id, p.feature_id, json_val(p.genes), comma
+    json_val(p.talent_ids), p.pet_talent_id, p.feature_id, json_val(p.skills), json_val(p.genes), comma
   )
 end
 out[#out + 1] = "  ]"
