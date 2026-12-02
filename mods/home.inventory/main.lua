@@ -423,16 +423,35 @@ if type(L_PetStore) == "table" then
         local feature_id = tonumber(p.feature) or 0
         local pet_talent_id = tonumber(p.petTalentId) or 0
         local panel_attrs = nil
-        local okPm, pm = pcall(function() return L_PetStore:getPetPropertyMap(p) end)
-        if okPm and type(pm) == "table" then
-          panel_attrs = pm
-        else
-          local tmp = {}
+        local function extract_nonzero_map(tbl)
+          if type(tbl) ~= "table" then return nil end
+          local m, ok_any = {}, false
           for _, aid in ipairs({ 1, 3, 5, 7, 229, 230 }) do
-            local okV, val = pcall(function() return L_PetStore:getPetAttFinalValue(p, aid) end)
-            if okV and type(val) == "number" then tmp[tostring(aid)] = val end
+            local v = tbl[aid] or tbl[tostring(aid)]
+            if type(v) == "number" and v > 0 then m[tostring(aid)] = v; ok_any = true end
           end
-          if next(tmp) ~= nil then panel_attrs = tmp end
+          return ok_any and m or nil
+        end
+        for _, fn_name in ipairs({ "getPetPropertyMap", "getPetProperty", "getPetProperty_New", "getPetOriginalProperty_New" }) do
+          if not panel_attrs and type(L_PetStore[fn_name]) == "function" then
+            local ok1, r1 = pcall(L_PetStore[fn_name], L_PetStore, p)
+            panel_attrs = ok1 and extract_nonzero_map(r1) or nil
+            if not panel_attrs and p.guid then
+              local ok2, r2 = pcall(L_PetStore[fn_name], L_PetStore, p.guid)
+              panel_attrs = ok2 and extract_nonzero_map(r2) or nil
+            end
+          end
+        end
+        if not panel_attrs then
+          local tmp, ok_any = {}, false
+          for _, aid in ipairs({ 1, 3, 5, 7, 229, 230 }) do
+            local okV, val = pcall(function() return L_PetStore:getPetAttFinalValue(p.guid, aid) end)
+            if not okV or type(val) ~= "number" or val <= 0 then
+              okV, val = pcall(function() return L_PetStore:getPetAttFinalValue(p, aid) end)
+            end
+            if okV and type(val) == "number" and val > 0 then tmp[tostring(aid)] = val; ok_any = true end
+          end
+          if ok_any then panel_attrs = tmp end
         end
 
         pets[#pets + 1] = {
