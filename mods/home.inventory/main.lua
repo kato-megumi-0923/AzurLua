@@ -304,10 +304,12 @@ local function json_val(v, depth)
   return json_str(tostring(v))
 end
 
--- 先建立 建筑GUID -> {build_id, block_id} 与 奇波GUID -> 驻扎建筑 映射
+-- 先建立 建筑GUID -> {build_id, block_id}、奇波GUID -> 驻扎建筑、以及 牧场(HomeRanchDataDic) 映射
 local build_info = {}
 local pet_to_build = {}
 local used_build_ids = {}
+local ranchs_list = {}
+local pet_to_ranch = {}
 if type(L_HomeStore) == "table" then
   local okCs, cs = pcall(function() return L_HomeStore:getCsHomeStore() end)
   if okCs and cs ~= nil then
@@ -342,8 +344,54 @@ if type(L_HomeStore) == "table" then
         pcall(function() e:Dispose() end)
       end
     end
+    -- 读取牧场数据 (HomeRanchDataDic)
+    local okR, rdict = pcall(function() return cs.HomeRanchDataDic end)
+    if okR and rdict ~= nil then
+      local okRE, re = pcall(function() return rdict:GetEnumerator() end)
+      if okRE and re ~= nil then
+        while re:MoveNext() do
+          local rkv = re.Current
+          local rd = rkv.Value
+          local blk = tonumber(rkv.Key) or 0
+          local rlv = 0
+          pcall(function() rlv = tonumber(rd.lv) or 0 end)
+          local hguid = "0"
+          local okH, hg = pcall(function() return rd.harvestPetGuid end)
+          if okH and hg ~= nil and tostring(hg) ~= "0" then
+            hguid = tostring(hg)
+            pet_to_ranch[hguid] = { block_id = blk, role = "harvest", slot = 0 }
+          end
+          local ppets = {}
+          local okPP, ppdict = pcall(function() return rd.productPets end)
+          if okPP and ppdict ~= nil then
+            local okPE, pe = pcall(function() return ppdict:GetEnumerator() end)
+            if okPE and pe ~= nil then
+              while pe:MoveNext() do
+                local pkv = pe.Current
+                local slot = tonumber(pkv.Key) or 0
+                local pinfo = pkv.Value
+                local pguid = "0"
+                for _, fk in ipairs({ "petGuid", "pet_guid", "guid", "PetGuid" }) do
+                  local okG, gv = pcall(function() return pinfo[fk] end)
+                  if okG and gv ~= nil and tostring(gv) ~= "0" then pguid = tostring(gv); break end
+                end
+                if pguid ~= "0" then
+                  ppets[#ppets + 1] = { slot = slot, pet_guid = pguid }
+                  pet_to_ranch[pguid] = { block_id = blk, role = "product", slot = slot }
+                end
+              end
+              pcall(function() pe:Dispose() end)
+            end
+          end
+          table.sort(ppets, function(a, b) return a.slot < b.slot end)
+          ranchs_list[#ranchs_list + 1] = { block_id = blk, lv = rlv, harvest_pet_guid = hguid, product_pets = ppets }
+        end
+        pcall(function() re:Dispose() end)
+      end
+    end
   end
 end
+table.sort(ranchs_list, function(a, b) return a.block_id < b.block_id end)
 
 local box_count = 0
 local box_limit = 30
@@ -506,6 +554,11 @@ if type(L_PetStore) == "table" then
           if okSk and type(sk) == "table" then skills = sk end
         end
 
+        local ri = pet_to_ranch[guid]
+        local ranch_block_id = ri and ri.block_id or 0
+        local ranch_role = ri and ri.role or ""
+        local ranch_slot = ri and ri.slot or 0
+
         pets[#pets + 1] = {
           guid = guid,
           pet_id = pid,
@@ -525,6 +578,9 @@ if type(L_PetStore) == "table" then
           work_build_guid = work_guid,
           work_build_id = work_build_id,
           work_block_id = work_block_id,
+          ranch_block_id = ranch_block_id,
+          ranch_role = ranch_role,
+          ranch_slot = ranch_slot,
           comprehension = comp_raw,
           six_dim_level = six_lv,
           panel_attrs = panel_attrs,
@@ -863,6 +919,7 @@ out[#out + 1] = '  "gene_desc": ' .. json_val(gene_desc) .. ','
 out[#out + 1] = '  "feature_names": ' .. json_val(feature_names) .. ','
 out[#out + 1] = '  "talent_grade_names": ' .. json_val(talent_grade_names) .. ','
 out[#out + 1] = '  "build_names": ' .. json_val(build_names) .. ','
+out[#out + 1] = '  "ranchs": ' .. json_val(ranchs_list) .. ','
 out[#out + 1] = '  "total_pets": ' .. #pets .. ','
 out[#out + 1] = '  "unique_species": ' .. #species .. ','
 out[#out + 1] = '  "box_count": ' .. box_count .. ','
@@ -900,10 +957,11 @@ for i = 1, #pets do
   local p = pets[i]
   local comma = (i < #pets) and "," or ""
   out[#out + 1] = string.format(
-    '    {"guid": %s, "pet_id": %d, "name": %s, "lv": %d, "rank": %d, "grade": %d, "special": %d, "color": %d, "is_flash": %s, "is_color": %s, "is_special": %s, "is_lock": %s, "box_index": %d, "box_name": %s, "box_slot": %d, "work_build_guid": %d, "work_build_id": %d, "work_block_id": %d, "comprehension": %s, "six_dim_level": %s, "panel_attrs": %s, "labor_info": %s, "talent_ids": %s, "pet_talent_id": %d, "feature_id": %d, "skills": %s, "genes": %s}%s',
+    '    {"guid": %s, "pet_id": %d, "name": %s, "lv": %d, "rank": %d, "grade": %d, "special": %d, "color": %d, "is_flash": %s, "is_color": %s, "is_special": %s, "is_lock": %s, "box_index": %d, "box_name": %s, "box_slot": %d, "work_build_guid": %d, "work_build_id": %d, "work_block_id": %d, "ranch_block_id": %d, "ranch_role": %s, "ranch_slot": %d, "comprehension": %s, "six_dim_level": %s, "panel_attrs": %s, "labor_info": %s, "talent_ids": %s, "pet_talent_id": %d, "feature_id": %d, "skills": %s, "genes": %s}%s',
     json_str(p.guid), p.pet_id, json_str(p.name), p.lv, p.rank, p.grade, p.special, p.color,
     p.is_flash and "true" or "false", p.is_color and "true" or "false", p.is_special and "true" or "false", p.is_lock and "true" or "false",
     p.box_index, json_str(p.box_name), p.box_slot, p.work_build_guid, p.work_build_id, p.work_block_id,
+    p.ranch_block_id, json_str(p.ranch_role), p.ranch_slot,
     json_val(p.comprehension), json_val(p.six_dim_level), json_val(p.panel_attrs), json_val(p.labor_info),
     json_val(p.talent_ids), p.pet_talent_id, p.feature_id, json_val(p.skills), json_val(p.genes), comma
   )
