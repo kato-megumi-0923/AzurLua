@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
@@ -92,9 +93,10 @@ namespace AzLua {
             Config=File.Exists(file)?Json.Deserialize<Settings>(ReadShared(file)):new Settings();
             if(Config==null||Config.Enabled==null)throw new Exception("管理器设置无效。");
         }
-        public static void Write(string file,string value,Encoding encoding) {
+        public static void Write(string file,string value,Encoding encoding) { Write(file,value,encoding,null,false); }
+        static void Write(string file,string value,Encoding encoding,string backup,bool createOnly) {
             string temp=file+".tmp-"+Guid.NewGuid().ToString("N");
-            try { File.WriteAllText(temp,value,encoding);if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file); }
+            try { File.WriteAllText(temp,value,encoding);if(!createOnly&&(backup!=null||File.Exists(file)))File.Replace(temp,file,backup);else File.Move(temp,file); }
             finally { if(File.Exists(temp))File.Delete(temp); }
         }
         public void Save() {
@@ -223,16 +225,55 @@ namespace AzLua {
                 if(!GameProcessExists(value.pid))return null;return value;
             }catch{return null;}
         }
-        public string Check() {
+        internal static bool IsKnownProxy(string path) {
+            if(!File.Exists(path))return false;
+            NoLinks(path);
+            using(var file=File.OpenRead(path))using(var sha=SHA256.Create()){
+                string hash=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
+                // Official installer proxy and the proxy shipped in the 0.2.19 portable ZIP.
+                return hash=="8ED6ACE3C4500A185F49A5E8C978789100DBEEA3FB7848BCC4E6170266967D63"
+                    ||hash=="B7CACB479E4419C84DAA6851FA98EF5F8B60104835C57ADFE41039714FFDB09A";
+            }
+        }
+        internal static bool IsAzurLuaBootstrap(string path) {
+            NoLinks(path);
+            return Regex.IsMatch(Path.GetFileName(LoaderSetting(path,"Library")),@"^AzurLuaHost(?:\.[0-9]+)*\.dll$",RegexOptions.IgnoreCase);
+        }
+        internal void WriteBootstrap(string ini,bool repair) {
+            string game=Path.GetFullPath(Config.Game),runtime=Local(Root,Config.RuntimeLibrary);
+            if(!File.Exists(game)||!File.Exists(runtime)||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))
+                throw new Exception("请确认游戏 EXE 和 Lua 运行时文件完整。");
+            if(GameRunning())throw new Exception("请先退出游戏，再修改 AzurLua 引导配置。");
+            string backup=null;
+            int delay=0;
+            if(repair&&File.Exists(ini)){
+                if(!IsAzurLuaBootstrap(ini))throw new Exception("无法确认现有引导配置属于 AzurLua，已保留原文件。");
+                string enabled=LoaderSetting(ini,"Enabled");
+                if(enabled=="0")throw new Exception("AzurLua 引导已关闭，请在退出游戏后通过主界面重新开启注入模式。");
+                if(!Int32.TryParse(LoaderSetting(ini,"DelayMs"),out delay)||delay<0||delay>30000)delay=0;
+                backup=ini+".azurlua-"+Guid.NewGuid().ToString("N")+".bak";
+            }
+            string logs=Path.Combine(Root,"logs");
+            Write(ini,"[Loader]\r\nEnabled=1\r\nGame="+game+"\r\nLibrary="+runtime+"\r\nLogDirectory="+logs+"\r\nDelayMs="+delay+"\r\n",Encoding.Unicode,backup,backup==null);
+            WritePrivateProfileString(null,null,null,ini);
+        }
+        public string Check() { return Check(false); }
+        internal string Check(bool repairBootstrap) {
             var errors=new List<string>();var mods=Scan(errors);if(errors.Count>0)throw new Exception(String.Join(Environment.NewLine,errors));Order(mods);
             if(!File.Exists(Config.Game)||!String.Equals(Path.GetExtension(Config.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new Exception("请选择游戏启动 EXE。");
             string runtime=Local(Root,Config.RuntimeLibrary);
             if(!File.Exists(runtime)||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))throw new Exception("Lua 运行时不完整。");
             string proxy=Path.Combine(Path.GetDirectoryName(Config.Game),"xinput1_4.dll");if(!File.Exists(proxy))throw new Exception("XInput 启动入口不存在。");
             string ini=Path.Combine(Path.GetDirectoryName(Config.Game),"azurlua-bootstrap.ini");
-            if(!File.Exists(ini))ini=@"E:\APMI_Local\apmi-xinput.ini"; // Existing local installations before the portable release.
-            if(!File.Exists(ini)||LoaderSetting(ini,"Enabled")!="1"||!String.Equals(LoaderSetting(ini,"Game"),Path.GetFullPath(Config.Game),StringComparison.OrdinalIgnoreCase)||!String.Equals(LoaderSetting(ini,"Library"),runtime,StringComparison.OrdinalIgnoreCase))throw new Exception("XInput 尚未指向此游戏及 Lua 运行时，请运行安装脚本。");
-            return "自检通过："+mods.Count(x=>x.Enabled)+" 个 Lua 模组已启用。";
+            string activeIni=File.Exists(ini)?ini:@"E:\APMI_Local\apmi-xinput.ini";
+            string result="自检通过："+mods.Count(x=>x.Enabled)+" 个 Lua 模组已启用。";
+            if(File.Exists(activeIni)&&LoaderSetting(activeIni,"Enabled")=="1"
+                &&String.Equals(LoaderSetting(activeIni,"Game"),Path.GetFullPath(Config.Game),StringComparison.OrdinalIgnoreCase)
+                &&String.Equals(LoaderSetting(activeIni,"Library"),runtime,StringComparison.OrdinalIgnoreCase))return result;
+            if(!repairBootstrap)throw new Exception("XInput 尚未指向此游戏及 Lua 运行时，请运行安装脚本。");
+            if(!IsKnownProxy(proxy))throw new Exception("无法确认现有 xinput1_4.dll 属于 AzurLua。已保留文件，请先确认它的来源。");
+            WriteBootstrap(ini,true);
+            return "已将 AzurLua 引导绑定到当前管理器。"+Environment.NewLine+Check();
         }
         public void Launch() { if(!File.Exists(Config.Launcher))throw new Exception("请选择有效的启动器 EXE。");Save();Process.Start(new ProcessStartInfo(Config.Launcher){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(Config.Launcher)}); }
         public Dictionary<string,string> ReadOptions(Mod mod) {

@@ -210,7 +210,7 @@ namespace AzLua {
                 bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
                 bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
                 string stash=ProxyStashDir();
-                bool hasStash=File.Exists(Path.Combine(stash,"xinput1_4.dll"))&&File.Exists(Path.Combine(stash,"azurlua-bootstrap.ini"));
+                bool hasStash=File.Exists(Path.Combine(stash,"xinput1_4.dll"));
                 if(!hasDll&&!hasIni&&hasStash){
                     string tip="当前处于纯净模式，游戏目录未放入代理文件。如需使用 Mod，请先点击「切为注入模式」后再自检或启动游戏。";
                     Report(tip);
@@ -218,7 +218,7 @@ namespace AzLua {
                     return;
                 }
             }
-            string result=store.Check();
+            string result=store.Check(true);
             Report(result);
             SoftMessageBox.Show(this,result,"启动前自检",SoftMessageKind.Success);
         }
@@ -325,14 +325,13 @@ namespace AzLua {
         string GetGameExePath(){return (store.Config.Game??"").Trim();}
         string GetGameDir(){string p=GetGameExePath();return String.IsNullOrEmpty(p)?null:Path.GetDirectoryName(p);}
         string ProxyStashDir(){return Path.Combine(store.Root,"proxy_stash");}
-        bool IsGameRunning(){string p=GetGameExePath();if(String.IsNullOrEmpty(p))return false;string name=Path.GetFileNameWithoutExtension(p);if(String.IsNullOrEmpty(name))return false;try{return Process.GetProcessesByName(name).Length>0;}catch{return false;}}
         void EnsureProxyStash(){
             try{
                 string dir=GetGameDir();if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir))return;
-                string stash=ProxyStashDir();Directory.CreateDirectory(stash);
-                foreach(string f in new[]{"xinput1_4.dll","azurlua-bootstrap.ini"}){
-                    string src=Path.Combine(dir,f),dst=Path.Combine(stash,f);
-                    if(!File.Exists(dst)&&File.Exists(src))File.Copy(src,dst,false);
+                string stash=ProxyStashDir(),src=Path.Combine(dir,"xinput1_4.dll"),dst=Path.Combine(stash,"xinput1_4.dll");
+                if(!File.Exists(dst)&&Store.IsKnownProxy(src)){
+                    Directory.CreateDirectory(stash);
+                    File.Copy(src,dst,false);
                 }
             }catch{}
         }
@@ -347,7 +346,7 @@ namespace AzLua {
             }
             bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
             bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
-            bool running=IsGameRunning();
+            bool running=store.GameRunning();
             if(!hasDll&&!hasIni){
                 modeBadge.SetPill("● 纯净模式 · 游戏目录无代理",UiStyle.GreenSoft,UiStyle.GreenText);
                 modeToggle.Text=running?"切为注入模式（运行中）":"切为注入模式";
@@ -369,18 +368,24 @@ namespace AzLua {
         void ToggleInjectionMode(){
             string dir=GetGameDir();
             if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir)){OpenSettings();return;}
-            if(IsGameRunning())throw new Exception("检测到游戏正在运行，请先退出游戏后再切换纯净 / 注入模式。");
+            if(store.GameRunning())throw new Exception("检测到游戏正在运行，请先退出游戏后再切换纯净 / 注入模式。");
             string dllPath=Path.Combine(dir,"xinput1_4.dll"),iniPath=Path.Combine(dir,"azurlua-bootstrap.ini");
             bool hasDll=File.Exists(dllPath),hasIni=File.Exists(iniPath);
             if(!hasDll&&!hasIni){
                 string stash=ProxyStashDir();
-                string sDll=Path.Combine(stash,"xinput1_4.dll"),sIni=Path.Combine(stash,"azurlua-bootstrap.ini");
-                if(!File.Exists(sDll)||!File.Exists(sIni))throw new Exception("未找到暂存备份文件，请检查目录："+stash);
-                File.Copy(sDll,dllPath,true);File.Copy(sIni,iniPath,true);
+                string sDll=Path.Combine(stash,"xinput1_4.dll");
+                if(!File.Exists(sDll))throw new Exception("未找到代理 DLL 文件，请检查目录："+stash);
+                if(!Store.IsKnownProxy(sDll))throw new Exception("暂存的 xinput1_4.dll 未通过 AzurLua 代理校验。");
+                File.Copy(sDll,dllPath,false);
+                try{store.WriteBootstrap(iniPath,false);}
+                catch{File.Delete(dllPath);throw;}
                 UpdateInjectionModeUi();
-                Report("已切换为注入模式：代理文件已放入游戏目录，下次启动游戏生效。");
+                Report("已切换为注入模式：代理与引导配置已自动写入游戏目录，下次启动游戏生效。");
             }else{
+                if(hasDll&&!Store.IsKnownProxy(dllPath))throw new Exception("无法确认现有 xinput1_4.dll 属于 AzurLua，已保留原文件。");
+                if(hasIni&&!Store.IsAzurLuaBootstrap(iniPath))throw new Exception("无法确认现有引导配置属于 AzurLua，已保留原文件。");
                 EnsureProxyStash();
+                if(hasDll&&!Store.IsKnownProxy(Path.Combine(ProxyStashDir(),"xinput1_4.dll")))throw new Exception("未能备份 AzurLua 代理，已保留原文件。");
                 if(File.Exists(dllPath))File.Delete(dllPath);
                 if(File.Exists(iniPath))File.Delete(iniPath);
                 if(File.Exists(dllPath)||File.Exists(iniPath))throw new Exception("移除游戏目录代理文件失败，请确认游戏已完全退出。");
