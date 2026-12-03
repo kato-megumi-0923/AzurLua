@@ -18,7 +18,7 @@
 {
   "player_name": "...",
   "total_pets": 436,
-  "unique_species": 213,
+  "unique_species": 150,
   "pets": [ { ... }, { ... } ]
 }
 ```
@@ -42,6 +42,8 @@ E:\蓝色星原工具\奇波管理工具\奇波图标\
 ```
 
 同目录下有 `manifest.csv`，每张图一行，可直接查表，不必自己拼文件名。
+
+> `total_pets` / `unique_species` 是**这名玩家自己**的数量（示例 436 / 150），和图标库的 221 个物种无关，别混用。
 
 ---
 
@@ -90,10 +92,25 @@ color = N  →  _sN 配色（N = 1, 2, 3）
 Python：
 
 ```python
-def icon_path(pet, icon_dir):
-    skin = f'_s{pet["color"]}' if pet['color'] else ''
-    # 图鉴号和物种名从 manifest.csv 查，别自己拼
-    ...
+import csv
+from pathlib import Path
+
+ICON_DIR = Path(r'E://蓝色星原工具//奇波管理工具//奇波图标')
+
+def build_index():
+    """(pet_id, skin) -> 首帧文件名"""
+    idx = {}
+    with open(ICON_DIR / 'manifest.csv', encoding='utf-8-sig') as fh:
+        for row in csv.DictReader(fh):
+            if row['variant'] != '1':      # CSV 里全是字符串
+                continue
+            idx.setdefault((int(row['pet_id']), row['skin']), row['file'])
+    return idx
+
+def icon_for(pet, idx):
+    skin = str(pet['color']) if pet['color'] else ''
+    return (idx.get((pet['pet_id'], skin))          # 精确匹配
+            or idx.get((pet['pet_id'], '')))        # 回退基础配色
 ```
 
 JavaScript：
@@ -108,11 +125,11 @@ function iconFile(entry, pet) {
 推荐流程：先读 `manifest.csv` 建索引，键为 `(pet_id, skin)`，再用 `pet.color` 查。这样能天然处理「该物种没有这套配色」的情况。
 
 ```js
-// 建索引
+// 建索引（manifest.csv 解析出来是字符串，variant 要转数字）
 const index = new Map();
 for (const row of manifest) {
   const key = `${row.pet_id}|${row.skin || ''}`;
-  if (row.variant === 1 && !index.has(key)) index.set(key, row.file);
+  if (Number(row.variant) === 1 && !index.has(key)) index.set(key, row.file);
 }
 
 // 查图，带回退
@@ -159,7 +176,7 @@ special=5, flash=True     5 只   （星彩飞信雀…）
 |---|---|
 | 帧数 | 8 |
 | 帧间隔 | **100ms**（游戏内 `m_FrameInterval = 0.1`） |
-| 单帧大小 | 39×37 ～ 96×96，**逐帧不同** |
+| 单帧尺寸 | 全库范围 39×37 ～ 96×96，**同一套内也逐帧不同** |
 | 帧是否有差异 | 275 套里 268 套的 8 帧全不相同（其余有重复帧，照常播放即可） |
 
 ### 5.2 ⚠️ 尺寸会跳，必须固定容器
@@ -211,46 +228,81 @@ function frameList(file) {
 
 `iconUrl(file)` 是你们自己的路径拼接函数，返回图标目录下的完整 URL。
 
-点击开始播放，移出停止并回到首帧：
+HTML 上把**首帧文件名**挂在 `data-icon` 上：
+
+```html
+<img class="pet-icon" src="..." data-icon="171_500185_s3_森彩灵蝶.png" width="96" height="96">
+```
+
+核心逻辑：
 
 ```js
-const timers = new WeakMap();
-const preloaded = new Set();
+const FRAME_COUNT = 8;
+const FRAME_MS = 100;
 
-function preload(file) {
-  for (const f of frameList(file)) {
-    if (preloaded.has(f)) continue;
-    const img = new Image();       // 提前解码，避免播放时闪白
-    img.src = iconUrl(f);
-    preloaded.add(f);
-  }
+const cache = new Map();       // 文件名 -> 已解码的 Image
+const timers = new WeakMap();  // img 元素 -> interval id
+
+function frameList(file) {
+  const stem = file.replace(/\.png$/, '');
+  return Array.from({ length: FRAME_COUNT }, (_, i) =>
+    i === 0 ? file : `${stem}_v${i + 1}.png`);
 }
 
-function play(img, file) {
-  stop(img);
-  preload(file);
+// 预载并解码；缺帧的会被过滤掉，不会 404 卡住播放
+async function preload(file) {
   const frames = frameList(file);
+  await Promise.all(frames.map(async f => {
+    if (cache.has(f)) return;
+    const img = new Image();
+    img.src = iconUrl(f);
+    try {
+      await img.decode();      // 解码完成再播放，避免闪白
+      cache.set(f, img);
+    } catch {
+      /* 该帧不存在，跳过 */
+    }
+  }));
+  return frames.filter(f => cache.has(f));
+}
+
+async function play(el, file) {
+  stop(el);
+  const frames = await preload(file);
+  if (frames.length < 2) return;        // 帧不全就不播
   let i = 0;
-  img.src = iconUrl(frames[0]);
-  timers.set(img, setInterval(() => {
+  el.src = iconUrl(frames[0]);
+  timers.set(el, setInterval(() => {
     i = (i + 1) % frames.length;
-    img.src = iconUrl(frames[i]);
+    el.src = iconUrl(frames[i]);
   }, FRAME_MS));
 }
 
-function stop(img) {
-  const t = timers.get(img);
+function stop(el) {
+  const t = timers.get(el);
   if (t) {
     clearInterval(t);
-    timers.delete(img);
+    timers.delete(el);
   }
-  const file = img.dataset.icon;
-  if (file) img.src = iconUrl(file);   // 回到首帧
+  const first = el.dataset.icon;
+  if (first) el.src = iconUrl(first);   // 回到首帧
 }
 
 // 绑定
-img.addEventListener('click', () => play(img, img.dataset.icon));
-img.addEventListener('mouseleave', () => stop(img));
+el.addEventListener('click', () => play(el, el.dataset.icon));
+el.addEventListener('mouseleave', () => stop(el));
+```
+
+**同时只允许一个在播**（列表里连点多个图标时必需）：
+
+```js
+let playing = null;
+
+function playOnly(el, file) {
+  if (playing && playing !== el) stop(playing);
+  playing = el;
+  play(el, file);
+}
 ```
 
 React 版本：
@@ -259,6 +311,7 @@ React 版本：
 function PetIcon({ file, size = 96 }) {
   const ref = useRef(null);
   useEffect(() => () => stop(ref.current), []);   // 卸载时清理定时器
+
   return (
     <img
       ref={ref}
@@ -266,7 +319,7 @@ function PetIcon({ file, size = 96 }) {
       data-icon={file}
       className="pet-icon"
       style={{ width: size, height: size }}
-      onClick={e => play(e.currentTarget, file)}
+      onClick={e => playOnly(e.currentTarget, file)}
       onMouseLeave={e => stop(e.currentTarget)}
     />
   );
@@ -276,9 +329,17 @@ function PetIcon({ file, size = 96 }) {
 ### 5.5 要点
 
 - **必须清理定时器**：`mouseleave` 和组件卸载都要清，否则会有一堆 interval 同时在跑
-- **懒预加载**：2200 张全预载没必要，首次交互时再载那一套的 8 帧（每张 1–3 KB）
+- **懒预加载**：2200 张全预载没必要，首次点击时再载那一套的 8 帧（每张 1–3 KB）
 - **别用 CSS 雪碧图**：8 张是独立文件，没有拼图
-- 如果只想播一次就停在首帧，把 `% frames.length` 改成判断 `i < frames.length - 1`
+- **只播一次**：把回调改成
+
+  ```js
+  i += 1;
+  if (i >= frames.length) { clearInterval(timers.get(el)); timers.delete(el); return; }
+  el.src = iconUrl(frames[i]);
+  ```
+
+- 如果换 `src` 仍能看到闪白（个别机器上解码慢），改成**预先挂 8 个 `<img>` 叠在一起、切换 `display`**，代价是单个图标 8 个 DOM 节点
 
 ---
 
@@ -289,6 +350,8 @@ function PetIcon({ file, size = 96 }) {
 **图鉴号可能重复。** 同一物种的不同个体图鉴号相同，属正常。
 
 **有 8 个物种不在图鉴里。** 图标库 221 个物种，图鉴 213 个 —— 多出来的 8 个（`500061`、`500062`、`500063`、`500071`、`500234`、`500426` 等）图鉴号前缀为 `0`，存档里能遇到但图鉴不显示。
+
+**物种在图标库里找不到时**（比如游戏更新加了新物种），`pickIcon` 会返回 `undefined`，要显示占位图，别直接塞进 `src`。
 
 **A 形态是独立物种。** 共 15 个（`11A`、`13A`、`54A`、`184A`…），各有独立的 `pet_id`，不是基础物种的皮肤。
 
@@ -305,3 +368,5 @@ function PetIcon({ file, size = 96 }) {
 - [ ] 播放过程中图标**不抖动、容器不重排**
 - [ ] 鼠标移出后回到首帧并停止
 - [ ] 快速反复移入移出，不会出现多套动画叠加（定时器已清理）
+- [ ] 连续点击多个图标，前一个会停下，不会同时播
+- [ ] 图标库里没有的物种显示占位图，不出现裂图
