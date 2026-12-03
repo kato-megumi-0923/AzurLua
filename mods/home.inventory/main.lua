@@ -216,9 +216,36 @@ if type(L_HomeStore) == "table" and type(L_HomeStore.data) == "table" and type(L
 end
 table.sort(buildings, function(a, b) return a.id < b.id end)
 
+local player_uid, player_name, player_lv, home_lv = "", "", 0, 0
+if type(L_PlayerStore) == "table" then
+  local okU, u = pcall(function() return L_PlayerStore:getPlayerId() end)
+  if okU and u ~= nil and tostring(u) ~= "0" then
+    player_uid = tostring(u)
+    if type(L_PlayerManager) == "table" and type(L_PlayerManager.EncodePlayerUid) == "function" then
+      local okE, eu = pcall(function() return L_PlayerManager:EncodePlayerUid(u) end)
+      if (not okE or eu == nil or tostring(eu) == "0" or tostring(eu) == "") then
+        okE, eu = pcall(function() return L_PlayerManager:EncodePlayerUid() end)
+      end
+      if okE and eu ~= nil and tostring(eu) ~= "0" and tostring(eu) ~= "" then
+        player_uid = tostring(eu)
+      end
+    end
+  end
+  local okN, n = pcall(function() return L_PlayerStore:getPlayerName() end)
+  if okN and type(n) == "string" then player_name = n end
+  local okL, lv = pcall(function() return L_PlayerStore:getLv() end)
+  if okL and type(lv) == "number" then player_lv = math.floor(lv) end
+  local okB, bi = pcall(function() return L_PlayerStore:getPlayerBaseInfo() end)
+  if okB and type(bi) == "table" and type(bi.home_lv) == "number" then home_lv = math.floor(bi.home_lv) end
+end
+
 local out = {}
 out[#out + 1] = "{"
 out[#out + 1] = '  "schema": 2,'
+out[#out + 1] = '  "player_uid": ' .. json_str(player_uid) .. ','
+out[#out + 1] = '  "player_name": ' .. json_str(player_name) .. ','
+out[#out + 1] = '  "player_lv": ' .. player_lv .. ','
+out[#out + 1] = '  "home_lv": ' .. home_lv .. ','
 out[#out + 1] = '  "item_count": ' .. #items .. ','
 out[#out + 1] = '  "seed_warehouse_count": ' .. #seed_warehouse .. ','
 out[#out + 1] = '  "home_building_count": ' .. #buildings .. ','
@@ -258,6 +285,7 @@ return table.concat(out, "\n") .. "\n"
 ]]
 
 local XLUA_PET_INIT = [[
+package.loaded["__home_inv_ctx"] = nil
 -- 先建立 建筑GUID -> {build_id, block_id}、奇波GUID -> 驻扎建筑、以及 牧场(HomeRanchDataDic) 映射
 local build_info = {}
 local pet_to_build = {}
@@ -417,10 +445,11 @@ if type(L_PetStore) == "table" then
 
   local raw_pets = {}
   local okAll, petList = pcall(function() return L_PetStore:getPetList() end)
-  if okAll and type(petList) == "table" then
-    for _, p in pairs(petList) do
-      if type(p) == "table" then raw_pets[#raw_pets + 1] = p end
-    end
+  if not okAll or type(petList) ~= "table" then
+    return "读取奇波列表失败：" .. tostring(petList)
+  end
+  for _, p in pairs(petList) do
+    if type(p) == "table" then raw_pets[#raw_pets + 1] = p end
   end
 
   package.loaded["__home_inv_ctx"] = {
@@ -443,14 +472,14 @@ if type(L_PetStore) == "table" then
     pets = {},
     species_map = {}
   }
-  return tostring(#raw_pets)
+  return "ready"
 end
-return "0"
+return "未找到奇波数据仓库"
 ]]
 
 local XLUA_PET_BATCH = [[
 local c = package.loaded["__home_inv_ctx"]
-if type(c) ~= "table" then return "done" end
+if type(c) ~= "table" then return "缺少奇波导出上下文" end
 local raw_pets = c.raw_pets
 local total = #raw_pets
 if c.idx > total then return "done" end
@@ -699,7 +728,7 @@ return (c.idx > total) and "done" or "more"
 local XLUA_PET_FINISH = [[
 local c = package.loaded["__home_inv_ctx"]
 package.loaded["__home_inv_ctx"] = nil
-if type(c) ~= "table" then return "" end
+if type(c) ~= "table" or c.idx <= #c.raw_pets then return "" end
 
 local function json_str(s)
   s = tostring(s or "")
@@ -1250,9 +1279,36 @@ if type(L_GameTpl) == "table" then
   end
 end
 
+local player_uid, player_name, player_lv, home_lv = "", "", 0, 0
+if type(L_PlayerStore) == "table" then
+  local okU, u = pcall(function() return L_PlayerStore:getPlayerId() end)
+  if okU and u ~= nil and tostring(u) ~= "0" then
+    player_uid = tostring(u)
+    if type(L_PlayerManager) == "table" and type(L_PlayerManager.EncodePlayerUid) == "function" then
+      local okE, eu = pcall(function() return L_PlayerManager:EncodePlayerUid(u) end)
+      if (not okE or eu == nil or tostring(eu) == "0" or tostring(eu) == "") then
+        okE, eu = pcall(function() return L_PlayerManager:EncodePlayerUid() end)
+      end
+      if okE and eu ~= nil and tostring(eu) ~= "0" and tostring(eu) ~= "" then
+        player_uid = tostring(eu)
+      end
+    end
+  end
+  local okN, n = pcall(function() return L_PlayerStore:getPlayerName() end)
+  if okN and type(n) == "string" then player_name = n end
+  local okL, lv = pcall(function() return L_PlayerStore:getLv() end)
+  if okL and type(lv) == "number" then player_lv = math.floor(lv) end
+  local okB, bi = pcall(function() return L_PlayerStore:getPlayerBaseInfo() end)
+  if okB and type(bi) == "table" and type(bi.home_lv) == "number" then home_lv = math.floor(bi.home_lv) end
+end
+
 local out = {}
 out[#out + 1] = "{"
 out[#out + 1] = '  "schema": 2,'
+out[#out + 1] = '  "player_uid": ' .. json_str(player_uid) .. ','
+out[#out + 1] = '  "player_name": ' .. json_str(player_name) .. ','
+out[#out + 1] = '  "player_lv": ' .. player_lv .. ','
+out[#out + 1] = '  "home_lv": ' .. home_lv .. ','
 out[#out + 1] = '  "six_dim_names": ' .. json_val(six_dim_names) .. ','
 out[#out + 1] = '  "labor_names": ' .. json_val(labor_names) .. ','
 out[#out + 1] = '  "home_talents": ' .. json_val(home_talents) .. ','
@@ -1337,6 +1393,18 @@ function mod.on_start(ctx)
   ctx.report("waiting_world", "等待进入大世界自动导出背包、种子仓与奇波数据...")
 end
 
+local function export_failed(ctx, message)
+  step = 4
+  ctx.report("failed", message)
+end
+
+local function write_export(ctx, uid, name, value)
+  return pcall(function()
+    if uid then ctx.write_state(uid .. "/" .. name, value) end
+    ctx.write_state(name, value)
+  end)
+end
+
 function mod.on_tick(ctx, dt)
   if not ctx.world_ready() then return end
 
@@ -1355,8 +1423,7 @@ function mod.on_tick(ctx, dt)
   local g = ctx.game
   local lm = g.find("Lens.Framework.Managers", "LuaManager")
   if not lm then
-    ctx.report("failed", "未找到 LuaManager")
-    step = 4
+    export_failed(ctx, "未找到 LuaManager")
     return
   end
 
@@ -1366,23 +1433,27 @@ function mod.on_tick(ctx, dt)
   if step == 0 then
     local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_EXPORT)
     if not ok or not arr then
-      ctx.report("failed", "背包导出失败: " .. tostring(arr))
-      step = 4
+      export_failed(ctx, "背包导出失败: " .. tostring(arr))
       return
     end
     local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
     if not ok_val or type(res) ~= "string" or #res == 0 then
-      ctx.report("failed", "读取背包结果失败: " .. tostring(res))
-      step = 4
+      export_failed(ctx, "读取背包结果失败: " .. tostring(res))
       return
     end
+    local uid = res:match('"player_uid":%s*"([%w_%-]+)"')
     if res ~= last_inv then
-      ctx.write_state("inventory.json", res)
+      local ok_write, failure = write_export(ctx, uid, "inventory.json", res)
+      if not ok_write then
+        export_failed(ctx, "保存背包数据失败: " .. tostring(failure))
+        return
+      end
       last_inv = res
     end
     local item_cnt = res:match('"item_count":%s*(%d+)') or "?"
     local sw_cnt = res:match('"seed_warehouse_count":%s*(%d+)') or "?"
-    last_summary = "道具 " .. item_cnt .. " 种（种子仓 " .. sw_cnt .. "）"
+    local uid_tip = uid and ("UID " .. uid .. " · ") or ""
+    last_summary = uid_tip .. "道具 " .. item_cnt .. " 种（种子仓 " .. sw_cnt .. "）"
     step = 1
     return
   end
@@ -1390,8 +1461,12 @@ function mod.on_tick(ctx, dt)
   if step == 1 then
     local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_INIT)
     if not ok or not arr then
-      ctx.report("active", last_summary .. "（奇波初始化失败: " .. tostring(arr) .. "）")
-      step = 4
+      export_failed(ctx, "奇波初始化失败: " .. tostring(arr))
+      return
+    end
+    local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
+    if not ok_val or res ~= "ready" then
+      export_failed(ctx, "奇波初始化失败: " .. tostring(res))
       return
     end
     step = 2
@@ -1401,12 +1476,13 @@ function mod.on_tick(ctx, dt)
   if step == 2 then
     local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_BATCH)
     if not ok or not arr then
-      ctx.report("active", last_summary .. "（奇波分批读取失败: " .. tostring(arr) .. "）")
-      step = 4
+      export_failed(ctx, "奇波分批读取失败: " .. tostring(arr))
       return
     end
     local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
-    if not ok_val or res == "done" then
+    if not ok_val or (res ~= "done" and res ~= "more") then
+      export_failed(ctx, "奇波分批读取失败: " .. tostring(res))
+    elseif res == "done" then
       step = 3
     end
     return
@@ -1414,27 +1490,30 @@ function mod.on_tick(ctx, dt)
 
   if step == 3 then
     local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, XLUA_PET_FINISH)
-    if ok and arr then
-      local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
-      if ok_val and type(res) == "string" and #res > 0 then
-        local changed = (res ~= last_pet)
-        if changed then
-          ctx.write_state("pets.json", res)
-          last_pet = res
-          export_count = export_count + 1
-        end
-        local pet_cnt = res:match('"total_pets":%s*(%d+)') or "?"
-        local sp_cnt = res:match('"unique_species":%s*(%d+)') or "?"
-        local mode_tip = auto_on and (" · 每 " .. interval .. "s 自动同步") or " · 仅单次导出"
-        ctx.report("active", last_summary .. " · 奇波 " .. pet_cnt .. " 只（" .. sp_cnt .. " 种）" .. mode_tip)
-        if changed then
-          ctx.log("synced #" .. export_count .. " " .. last_summary .. " pets=" .. pet_cnt)
-        end
-        step = 4
+    if not ok or not arr then
+      export_failed(ctx, "奇波导出失败: " .. tostring(arr))
+      return
+    end
+    local ok_val, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
+    if not ok_val or type(res) ~= "string" or #res == 0 then
+      export_failed(ctx, "读取奇波导出结果失败: " .. tostring(res))
+      return
+    end
+    local pet_cnt = res:match('"total_pets":%s*(%d+)') or "?"
+    if res ~= last_pet then
+      local uid = res:match('"player_uid":%s*"([%w_%-]+)"')
+      local ok_write, failure = write_export(ctx, uid, "pets.json", res)
+      if not ok_write then
+        export_failed(ctx, "保存奇波数据失败: " .. tostring(failure))
         return
       end
+      last_pet = res
+      export_count = export_count + 1
+      ctx.log("synced #" .. export_count .. " " .. last_summary .. " pets=" .. pet_cnt)
     end
-    ctx.report("active", last_summary .. "（奇波导出失败: " .. tostring(arr) .. "）")
+    local sp_cnt = res:match('"unique_species":%s*(%d+)') or "?"
+    local mode_tip = auto_on and (" · 每 " .. interval .. "s 自动同步") or " · 仅单次导出"
+    ctx.report("active", last_summary .. " · 奇波 " .. pet_cnt .. " 只（" .. sp_cnt .. " 种）" .. mode_tip)
     step = 4
   end
 end

@@ -18,9 +18,10 @@
 
 1. 通过 AzurLua 正常启动游戏并**进入大世界**。
 2. 模组会自动完成一次完整导出（**默认仅导出一次，不开启后台定时刷新**）。
-3. 导出完成后，可在以下路径找到数据文件：
-   - `<AzurLua 安装目录>\state\home.inventory\inventory.json`
-   - `<AzurLua 安装目录>\state\home.inventory\pets.json`
+3. 导出完成后，可在以下路径找到数据文件（**自动按玩家 UID 分目录保存，支持国服/日服/台服多账号互不覆盖**）：
+   - `<AzurLua 安装目录>\state\home.inventory\<玩家UID>\inventory.json`
+   - `<AzurLua 安装目录>\state\home.inventory\<玩家UID>\pets.json`
+   - （同时会在 `state\home.inventory\` 根目录保留一份最新账号的兼容副本）
 4. **再次导出 / 开启自动刷新**：
    - 手动重新导出：在管理器中点击 **重新加载**（或游戏内按重载热键），即可立即刷新一次。
    - 定时自动刷新：在管理器中点开本模组的 **设置**，勾选 **「开启定时自动刷新」** 并设置间隔（5 ~ 300 秒，仅在数据变化时写入磁盘）。
