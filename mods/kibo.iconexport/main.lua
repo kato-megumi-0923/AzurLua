@@ -16,7 +16,7 @@ local function export_one(spr, name)
   local r = spr.textureRect
   local x, y = math.floor(r.x), math.floor(r.y)
   local w, h = math.floor(r.width), math.floor(r.height)
-  local rt = CS.UnityEngine.RenderTexture(tex.width, tex.height, 0, CS.UnityEngine.RenderTextureFormat.ARGB32)
+  local rt = CS.UnityEngine.RenderTexture(tex.width, tex.height, 0, CS.UnityEngine.RenderTextureFormat.ARGB32, CS.UnityEngine.RenderTextureReadWrite.Linear)
   CS.UnityEngine.Graphics.Blit(tex, rt)
   local prev = CS.UnityEngine.RenderTexture.active
   CS.UnityEngine.RenderTexture.active = rt

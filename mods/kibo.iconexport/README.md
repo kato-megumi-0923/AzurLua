@@ -29,6 +29,20 @@ Resources.FindObjectsOfTypeAll(Sprite)   取全部已加载精灵（含未显示
 
 导出目录写死在 `main.lua` 的 `local dir = [[...]]`，路径不同时改这一行。
 
+## 色彩空间
+
+图集纹理标记为 Linear，但默认构造的 RenderTexture 是 sRGB，写入时会多做一次
+linear→sRGB 编码，结果是整体发灰、黑边变浅（真实值 38 被存成 111）。
+
+所以 RenderTexture 必须显式指定 `RenderTextureReadWrite.Linear`：
+
+```lua
+local rt = CS.UnityEngine.RenderTexture(w, h, 0, RenderTextureFormat.ARGB32,
+                                        RenderTextureReadWrite.Linear)
+```
+
+旧版本导出的文件可以用 `python tools/fix-color.py <目录>` 反变换还原。
+
 ## 性能
 
 每 0.2 秒处理 1 张（5 张/秒）。协程分片是为了避开运行时的 100 ms 回调预算——一次性批量导出会被强制中断。
