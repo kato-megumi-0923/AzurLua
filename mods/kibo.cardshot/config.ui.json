@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "title": "奇波立绘截图",
+  "description": "在奇波详情页隐藏 UI 并以超采样方式截取完整角色，截图后跑 tools/cardshot.py 裁切。超采样倍数越高越清晰，但显存和耗时也越高。",
+  "fields": [
+    {
+      "key": "scale",
+      "type": "integer",
+      "label": "超采样倍数",
+      "description": "1=原始分辨率，3=默认（2560x1440 窗口出 7680x4320），4=最高质量。数值越高越吃显存。",
+      "min": 1,
+      "max": 4,
+      "step": 1,
+      "default": 3
+    }
+  ]
+}

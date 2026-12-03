@@ -1,5 +1,6 @@
 local mod = { manages_status = true }
 local elapsed = 0
+local interval = 0.2
 local last = ""
 
 -- 持续收割模式：每 1 秒导 1 张，扫描间隔约 3 秒。
@@ -65,12 +66,15 @@ return "pending=" .. tostring(pending or 0) .. "|seen=" .. n .. (ok and "" or ("
 function mod.on_start(ctx)
   elapsed = 0
   last = ""
-  ctx.report("active", "持续收割中：翻页时自动抓取（5 张/秒）")
+  local rate = math.floor(ctx.setting("rate", 5))
+  if rate < 1 then rate = 1 elseif rate > 20 then rate = 20 end
+  interval = 1.0 / rate
+  ctx.report("active", "持续收割中：翻页时自动抓取（" .. rate .. " 张/秒）")
 end
 
 function mod.on_tick(ctx, dt)
   elapsed = elapsed + (dt or 0)
-  if elapsed < 0.2 then return end
+  if elapsed < interval then return end
   elapsed = 0
 
   local g = ctx.game

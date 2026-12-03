@@ -1,6 +1,7 @@
 local mod = { manages_status = true }
 local step = 0
 local waited = 0
+local scale = 3
 
 -- 1) 读取卡片屏幕范围 + 隐藏 UI，然后请求 3 倍超采样截图
 local SHOOT = [==[
@@ -121,7 +122,7 @@ CS.System.IO.File.WriteAllText(dir .. "\\rect.txt", rectText)
 
 local p = dir .. "\\raw.png"
 CS.System.IO.File.Delete(p)
-CS.UnityEngine.ScreenCapture.CaptureScreenshot(p, 3)
+CS.UnityEngine.ScreenCapture.CaptureScreenshot(p, __SCALE__)
 return "hidden " .. hidden .. " rect " .. rectText
 ]==]
 
@@ -136,10 +137,17 @@ L_GameTpl.__cardshot_saved = nil
 return "restored " .. n
 ]==]
 
+local function scale_value(ctx)
+  local v = math.floor(ctx.setting("scale", 3))
+  if v < 1 then v = 1 elseif v > 4 then v = 4 end
+  return v
+end
+
 function mod.on_start(ctx)
   step = 0
   waited = 0
-  ctx.report("active", "隐藏 UI 并截图...")
+  scale = scale_value(ctx)
+  ctx.report("active", "隐藏 UI 并截图（" .. scale .. " 倍超采样）...")
 end
 
 function mod.on_tick(ctx, dt)
@@ -158,7 +166,7 @@ function mod.on_tick(ctx, dt)
   end
 
   if step == 0 then
-    local res, err = run(SHOOT)
+    local res, err = run(SHOOT:gsub("__SCALE__", tostring(scale)))
     ctx.log("shoot: " .. tostring(res) .. " " .. tostring(err or ""))
     if res == nil then
       ctx.report("failed", tostring(err))
