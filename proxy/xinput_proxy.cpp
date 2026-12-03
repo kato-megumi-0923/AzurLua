@@ -5,9 +5,6 @@
 #include <string>
 #include "build/xinput_forwarders.h"
 
-#ifndef APMI_CONFIG_FILE
-#define APMI_CONFIG_FILE L"E:\\APMI_Local\\apmi-xinput.ini"
-#endif
 
 namespace {
 std::wstring executable_path() {
@@ -63,7 +60,8 @@ DWORD WINAPI bootstrap(void*) noexcept {
             DWORD size = GetModuleFileNameW(pinned, proxy_path.data(), static_cast<DWORD>(proxy_path.size()));
             const auto local_ini = size && size < proxy_path.size()
                 ? std::filesystem::path(proxy_path.data()).parent_path() / L"azurlua-bootstrap.ini" : std::filesystem::path();
-            ini = !local_ini.empty() && std::filesystem::is_regular_file(local_ini) ? local_ini.wstring() : APMI_CONFIG_FILE;
+            if (local_ini.empty() || !std::filesystem::is_regular_file(local_ini)) return 1;
+            ini = local_ini.wstring();
         }
         const std::filesystem::path log_folder(setting(ini, L"LogDirectory"));
         if (!log_folder.is_absolute()) return 1;
