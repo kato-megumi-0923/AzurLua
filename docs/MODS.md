@@ -31,3 +31,13 @@ AzurLua 0.2.19+ provides online updates under **获取模组 → 可更新**, pr
 - [UID 0.2.4](https://github.com/horizon8964/AzurLua-UID/releases/tag/v0.2.4): cached UID/name maintenance, page-event discovery and UI group adaptation reduce repeated full-tree scans; existing preferences remain intact.
 
 Open **获取模组 → 可更新**, refresh, and update the desired modules. The loader remains 0.2.19 and its installer contains no modules.
+
+## Kibo tooling modules
+
+Modules for exporting pet (奇波) data, pixel icons and portrait art. Source and tooling live in a single private repository rather than one repository per module, because they share the same asset paths and exporters.
+
+| Repository | Function |
+|---|---|
+| [AzurLua-Mods](https://github.com/kato-megumi-0923/AzurLua-Mods) | `home.inventory` dumps the pet roster to JSON; `kibo.iconbatch` loads every species' icon frames directly from the asset bundle, including alt-colour skins the player does not own; `kibo.iconexport` harvests icons from pages as they are browsed; `kibo.cardshot` captures full-body art from the detail page at 3x supersampling |
+
+The icon modules depend on one non-obvious detail: the pixel icons are addressed at `UI/Texture/PetPixelIcon/`, while the pet config table advertises `UI/Icon/PetPixelIcon/`. A wrong key parks the load request instead of failing, so the correct prefix was only recoverable from a live `LFrameAnimSpriteImage.m_FramePaths`.
