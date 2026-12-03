@@ -12,6 +12,14 @@
       "max": 4,
       "step": 1,
       "default": 3
+    },
+    {
+      "key": "outdir",
+      "type": "text",
+      "label": "截图目录（绝对路径）",
+      "description": "留空则使用安装目录下的 state\\kibo.cardshot。每张截图存为 raw_<时间戳>.png，不覆盖旧的。",
+      "max_length": 260,
+      "default": ""
     }
   ]
 }

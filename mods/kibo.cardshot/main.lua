@@ -1,11 +1,17 @@
 local mod = { manages_status = true }
+
 local step = 0
 local waited = 0
-local scale = 3
+local shotBase = ""   -- 本次截图的基名（不含扩展名）
+local shotDir = ""
+local lastSize = -1
+local stable = 0
 
--- 1) 读取卡片屏幕范围 + 隐藏 UI，然后请求 3 倍超采样截图
-local SHOOT = [==[
+-- 隐藏 UI 并请求截图。整段跑在游戏 VM 里，只能单次扫描 Image 数组。
+local PREP = [==[
 local W, H = CS.UnityEngine.Screen.width, CS.UnityEngine.Screen.height
+local dir = [[__OUTDIR__]]
+CS.System.IO.Directory.CreateDirectory(dir)
 
 local function rect(rt)
   local arr = CS.System.Array.CreateInstance(typeof(CS.UnityEngine.Vector3), 4)
@@ -24,9 +30,11 @@ local function rect(rt)
   return x0, x1, y0, y1
 end
 
--- 卡片背景（tex_petget_bg*）的屏幕范围，找不到就用兜底比例
-local cx0, cx1, cy0, cy1 = nil, nil, nil, nil
+-- 单次扫描，后续所有判断都复用这个数组
 local imgs = CS.UnityEngine.Object.FindObjectsOfType(typeof(CS.UnityEngine.UI.Image))
+
+-- 卡片背景范围，找不到就用兜底比例
+local cx0, cx1, cy0, cy1 = nil, nil, nil, nil
 for i = 0, imgs.Length - 1 do
   local c = imgs[i]
   local ok, nm = pcall(function() return c.sprite.name end)
@@ -43,9 +51,7 @@ if cx0 == nil then
   cy0, cy1 = H * 0.470, H * 0.872
 end
 
--- 立绘会溢出卡片边框，按固定比例外扩
-local mx = (cx1 - cx0)
-local my = (cy1 - cy0)
+local mx, my = (cx1 - cx0), (cy1 - cy0)
 local ox0 = math.max(0, cx0 - mx * 0.324)
 local ox1 = math.min(W, cx1 + mx * 0.005)
 local oy0 = math.max(0, cy0 + my * 0.013)
@@ -82,9 +88,8 @@ local function underTrainCell(t)
   return false
 end
 
-local imgs2 = CS.UnityEngine.Object.FindObjectsOfType(typeof(CS.UnityEngine.UI.Image))
-for i = 0, imgs2.Length - 1 do
-  local img = imgs2[i]
+for i = 0, imgs.Length - 1 do
+  local img = imgs[i]
   pcall(function()
     if not img.enabled then return end
     local hit = blockGO[img.gameObject.name] == true
@@ -108,25 +113,34 @@ for i = 0, imgs2.Length - 1 do
       end
     end
     if hit then
-      img.enabled = false; hidden = hidden + 1; saved[#saved + 1] = img
+      img.enabled = false
+      hidden = hidden + 1
+      saved[#saved + 1] = img
     end
   end)
 end
 
 L_GameTpl.__cardshot_saved = saved
 
-local dir = [[E:\AzurLuaModLoader\state\kibo.cardshot]]
-CS.System.IO.Directory.CreateDirectory(dir)
-local rectText = string.format("%.6f %.6f %.6f %.6f", ox0 / W, oy0 / H, ox1 / W, oy1 / H)
-CS.System.IO.File.WriteAllText(dir .. "\\rect.txt", rectText)
-
-local p = dir .. "\\raw.png"
-CS.System.IO.File.Delete(p)
-CS.UnityEngine.ScreenCapture.CaptureScreenshot(p, __SCALE__)
-return "hidden " .. hidden .. " rect " .. rectText
+-- 每张单独一份，不覆盖，方便连着截多只再批量裁
+local ts = CS.System.DateTime.Now:ToString("yyyyMMdd_HHmmss")
+local base = dir .. "\\raw_" .. ts
+CS.System.IO.File.WriteAllText(base .. ".rect",
+  string.format("%.6f %.6f %.6f %.6f", ox0 / W, oy0 / H, ox1 / W, oy1 / H))
+CS.UnityEngine.ScreenCapture.CaptureScreenshot(base .. ".png", __SCALE__)
+return base .. "|" .. hidden
 ]==]
 
--- 2) 恢复 UI
+-- 轮询文件大小，判断写盘是否结束
+local POLL = [==[
+local p = [[__PATH__]]
+local ok, fi = pcall(function() return CS.System.IO.FileInfo(p) end)
+if not ok or fi == nil or not fi.Exists then return "0" end
+local ok2, len = pcall(function() return fi.Length end)
+if not ok2 then return "0" end
+return tostring(len)
+]==]
+
 local RESTORE = [==[
 local saved = L_GameTpl.__cardshot_saved
 local n = 0
@@ -137,55 +151,87 @@ L_GameTpl.__cardshot_saved = nil
 return "restored " .. n
 ]==]
 
-local function scale_value(ctx)
-  local v = math.floor(ctx.setting("scale", 3))
-  if v < 1 then v = 1 elseif v > 4 then v = 4 end
-  return v
+local function run_game(ctx, code)
+  local g = ctx.game
+  local lm = g.find("Lens.Framework.Managers", "LuaManager")
+  if not lm then return nil, "no LuaManager" end
+  local okS, started = pcall(g.invoke, lm, "IsLuaStarted", {})
+  if not okS or not started then return nil, "lua not started" end
+  local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, code)
+  if not ok or not arr then return nil, tostring(arr) end
+  local okv, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
+  if not okv then return nil, tostring(res) end
+  return res
+end
+
+local function fill(code, path)
+  return (code:gsub("__PATH__", function() return path end))
 end
 
 function mod.on_start(ctx)
   step = 0
   waited = 0
-  scale = scale_value(ctx)
-  ctx.report("active", "隐藏 UI 并截图（" .. scale .. " 倍超采样）...")
+  lastSize = -1
+  stable = 0
+  shotBase = ""
+
+  local scale = math.floor(ctx.setting("scale", 3))
+  if scale < 1 then scale = 1 elseif scale > 4 then scale = 4 end
+
+  shotDir = ctx.setting("outdir", "")
+  if shotDir == nil or shotDir == "" then
+    shotDir = "E:\\AzurLuaModLoader\\state\\kibo.cardshot"
+  end
+
+  local code = PREP:gsub("__OUTDIR__", function() return shotDir end)
+  code = code:gsub("__SCALE__", tostring(scale))
+
+  local res, err = run_game(ctx, code)
+  if res == nil then
+    ctx.report("failed", "截图请求失败：" .. tostring(err))
+    step = 9
+    return
+  end
+  shotBase = tostring(res):match("^([^|]+)") or ""
+  local hidden = tostring(res):match("|(%d+)$") or "?"
+  ctx.report("active", "已隐藏 " .. hidden .. " 个元素，等待写盘...")
+  step = 1
 end
 
 function mod.on_tick(ctx, dt)
-  local g = ctx.game
-  local lm = g.find("Lens.Framework.Managers", "LuaManager")
-  if not lm then return end
-  local okS, started = pcall(g.invoke, lm, "IsLuaStarted", {})
-  if not okS or not started then return end
+  if step == 9 then return end
+  waited = waited + (dt or 0)
 
-  local function run(code)
-    local ok, arr = pcall(g.invoke, lm, "DoString", { "System.String" }, code)
-    if not ok or not arr then return nil, tostring(arr) end
-    local okv, res = pcall(g.invoke, arr, "GetValue", { "System.Int32" }, 0)
-    if not okv then return nil, tostring(res) end
-    return res
-  end
-
-  if step == 0 then
-    local res, err = run(SHOOT:gsub("__SCALE__", tostring(scale)))
-    ctx.log("shoot: " .. tostring(res) .. " " .. tostring(err or ""))
-    if res == nil then
-      ctx.report("failed", tostring(err))
-      step = 9
-      return
+  -- 等文件写完：连续两次大小相同且非零才算完成，另有保底超时
+  if step == 1 then
+    local size = tonumber(run_game(ctx, fill(POLL, shotBase .. ".png")) or "0") or 0
+    if size > 0 and size == lastSize then
+      stable = stable + 1
+    else
+      stable = 0
     end
-    step = 1
-    waited = 0
+    lastSize = size
+    if stable >= 2 or waited > 12 then
+      step = 2
+      waited = 0
+    end
     return
   end
 
-  if step == 1 then
-    waited = waited + (dt or 0)
-    if waited < 2.5 then return end
-    local res = run(RESTORE)
-    ctx.report("ready", "截图完成：" .. tostring(res) .. " · 跑 tools/cardshot.py 裁切")
-    step = 2
+  -- 恢复 UI（与 on_stop 幂等，重复调用无害）
+  if step == 2 then
+    local res = run_game(ctx, RESTORE)
+    local ok = shotBase ~= ""
+    ctx.report(ok and "ready" or "failed",
+      (ok and "截图完成：" or "截图异常：") .. shotBase .. ".png · " .. tostring(res))
+    step = 3
   end
 end
 
-function mod.on_stop(ctx) return true end
+function mod.on_stop(ctx)
+  -- 等待期内被停用、或中途报错时，UI 必须还原
+  pcall(run_game, ctx, RESTORE)
+  return true
+end
+
 return mod

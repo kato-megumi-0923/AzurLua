@@ -51,9 +51,20 @@ python tools/cardshot.py --name 粉蝶
 
 输出：`state/kibo.cardshot/raw.png`（8K 原图）+ `rect.txt`（归一化裁切范围）+ 裁切后的成品。
 
+## 写盘与生命周期
+
+`CaptureScreenshot` 是帧末异步写盘，固定等待不可靠：4 倍超采样可能超过 2.5 秒，
+1 倍又白白多等。所以改成轮询文件大小——连续两次相同且非零才算写完，另加 12 秒保底。
+
+隐藏的 UI 引用存在 `L_GameTpl.__cardshot_saved`。等待期内被停用或中途报错时，
+`on_stop` 会补一次还原，否则界面会一直停在被隐藏的状态。
+
+每张截图存成 `raw_<时间戳>.png` + 同名 `.rect`，不覆盖旧的。可以连着截多只，
+最后 `python tools/cardshot.py --all` 一次性裁完；裁过的会写 `.rect.done` 标记。
+
 ## 已知限制
 
 - 分辨率受卡片大小限制，裁完约 2100×1950
 - 卡片金色边框会保留（角色的翅膀压在框上，裁掉会切边）
 - 截图瞬间 UI 会消失约 2.5 秒
-- 输出目录写死在 `main.lua` 的 `dir` 常量
+- 截图目录由 `outdir` 配置项决定，留空则用 `<安装目录>\state\kibo.cardshot`
