@@ -41,7 +41,7 @@ if co == nil then
         for i = 0, sprites.Length - 1 do
           local s = sprites[i]
           local n = s.name
-          if type(n) == "string" and n:match("^tex_icon_pet_%d+_%d+$") and not seen[n] then
+          if type(n) == "string" and (n:match("^tex_icon_pet_%d+_%d+$") or n:match("^tex_icon_pet_%d+_s%d+_%d+$")) and not seen[n] then
             queue[#queue + 1] = { name = n, spr = s }
           end
         end

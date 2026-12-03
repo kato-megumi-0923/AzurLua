@@ -32,22 +32,23 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 rows = []
 for f in sorted(SRC.glob('tex_icon_pet_*.png')):
-    m = re.match(r'tex_icon_pet_(\d+)_(\d+)\.png$', f.name)
+    m = re.match(r'tex_icon_pet_(\d+)(?:_s(\d+))?_(\d+)\.png$', f.name)
     if not m:
         continue
-    pid, var = int(m.group(1)), int(m.group(2))
+    pid, skin, var = int(m.group(1)), m.group(2), int(m.group(3))
     meta = info.get(pid, {'name': '', 'no': ''})
     prefix = f'{meta["no"]}_' if meta['no'] else ''
-    base = f'{prefix}{pid}_{safe(meta["name"])}' if meta['name'] else f'{prefix}{pid}'
+    skin_tag = f'_s{skin}' if skin else ''
+    base = f'{prefix}{pid}{skin_tag}_{safe(meta["name"])}' if meta['name'] else f'{prefix}{pid}{skin_tag}'
     target = f'{base}.png' if var == 1 else f'{base}_v{var}.png'
     shutil.copy2(f, OUT_DIR / target)
     with Image.open(f) as im:
-        rows.append({'no': meta['no'], 'pet_id': pid, 'name': meta['name'], 'variant': var,
+        rows.append({'no': meta['no'], 'pet_id': pid, 'name': meta['name'], 'skin': skin or '', 'variant': var,
                      'file': target, 'w': im.width, 'h': im.height})
 
 rows.sort(key=lambda r: (no_sort(r['pet_id']), r['variant']))
 with (OUT_DIR / 'manifest.csv').open('w', newline='', encoding='utf-8-sig') as fh:
-    w = csv.DictWriter(fh, fieldnames=['no', 'pet_id', 'name', 'variant', 'file', 'w', 'h'])
+    w = csv.DictWriter(fh, fieldnames=['no', 'pet_id', 'name', 'skin', 'variant', 'file', 'w', 'h'])
     w.writeheader()
     w.writerows(rows)
 
