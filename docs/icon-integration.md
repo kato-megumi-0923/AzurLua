@@ -149,7 +149,140 @@ special=5, flash=True     5 只   （星彩飞信雀…）
 
 ---
 
-## 5. 其他注意点
+## 5. 图标动画（8 帧）
+
+每套配色都是 **8 帧循环动画**，不是 8 个设计稿。`v1`（无后缀那张）是首帧。
+
+### 5.1 参数
+
+| 项 | 值 |
+|---|---|
+| 帧数 | 8 |
+| 帧间隔 | **100ms**（游戏内 `m_FrameInterval = 0.1`） |
+| 单帧大小 | 39×37 ～ 96×96，**逐帧不同** |
+| 帧是否有差异 | 275 套里 268 套的 8 帧全不相同（其余有重复帧，照常播放即可） |
+
+### 5.2 ⚠️ 尺寸会跳，必须固定容器
+
+同一套配色的 8 帧，包围盒逐帧变化。例如 `500004`：
+
+```
+v1 71x93   v2 71x95   v3 65x96   v4 63x96
+v5 61x95   v6 61x93   v7 67x91   v8 71x91
+```
+
+275 套里只有 **8 套**尺寸恒定，其余全部会变。直接替换 `<img src>` 而不管尺寸，图标会一边播一边抖，容器还会重排。
+
+正确做法是**固定盒子 + `object-fit: contain`**：
+
+```css
+.pet-icon {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;        /* 各帧按比例塞进固定盒子，不跳动 */
+  image-rendering: pixelated; /* 像素图放大不糊 */
+}
+```
+
+### 5.3 帧路径
+
+在首帧文件名后追加 `_v2` ～ `_v8`：
+
+```
+171_500185_s3_森彩灵蝶.png      首帧
+171_500185_s3_森彩灵蝶_v2.png
+...
+171_500185_s3_森彩灵蝶_v8.png
+```
+
+```js
+const FRAME_COUNT = 8;
+const FRAME_MS = 100;
+
+function frameList(file) {
+  const stem = file.replace(/\.png$/, '');
+  const list = [file];
+  for (let i = 2; i <= FRAME_COUNT; i++) list.push(`${stem}_v${i}.png`);
+  return list;
+}
+```
+
+### 5.4 实现
+
+`iconUrl(file)` 是你们自己的路径拼接函数，返回图标目录下的完整 URL。
+
+点击开始播放，移出停止并回到首帧：
+
+```js
+const timers = new WeakMap();
+const preloaded = new Set();
+
+function preload(file) {
+  for (const f of frameList(file)) {
+    if (preloaded.has(f)) continue;
+    const img = new Image();       // 提前解码，避免播放时闪白
+    img.src = iconUrl(f);
+    preloaded.add(f);
+  }
+}
+
+function play(img, file) {
+  stop(img);
+  preload(file);
+  const frames = frameList(file);
+  let i = 0;
+  img.src = iconUrl(frames[0]);
+  timers.set(img, setInterval(() => {
+    i = (i + 1) % frames.length;
+    img.src = iconUrl(frames[i]);
+  }, FRAME_MS));
+}
+
+function stop(img) {
+  const t = timers.get(img);
+  if (t) {
+    clearInterval(t);
+    timers.delete(img);
+  }
+  const file = img.dataset.icon;
+  if (file) img.src = iconUrl(file);   // 回到首帧
+}
+
+// 绑定
+img.addEventListener('click', () => play(img, img.dataset.icon));
+img.addEventListener('mouseleave', () => stop(img));
+```
+
+React 版本：
+
+```jsx
+function PetIcon({ file, size = 96 }) {
+  const ref = useRef(null);
+  useEffect(() => () => stop(ref.current), []);   // 卸载时清理定时器
+  return (
+    <img
+      ref={ref}
+      src={iconUrl(file)}
+      data-icon={file}
+      className="pet-icon"
+      style={{ width: size, height: size }}
+      onClick={e => play(e.currentTarget, file)}
+      onMouseLeave={e => stop(e.currentTarget)}
+    />
+  );
+}
+```
+
+### 5.5 要点
+
+- **必须清理定时器**：`mouseleave` 和组件卸载都要清，否则会有一堆 interval 同时在跑
+- **懒预加载**：2200 张全预载没必要，首次交互时再载那一套的 8 帧（每张 1–3 KB）
+- **别用 CSS 雪碧图**：8 张是独立文件，没有拼图
+- 如果只想播一次就停在首帧，把 `% frames.length` 改成判断 `i < frames.length - 1`
+
+---
+
+## 6. 其他注意点
 
 **昵称不是物种名。** `name` 是玩家起的名字（「粉蝶」「小蝶」都可能对应 `500185 森彩灵蝶`）。物种名请从 `manifest.csv` 的 `name` 列取。
 
@@ -161,10 +294,14 @@ special=5, flash=True     5 只   （星彩飞信雀…）
 
 ---
 
-## 6. 验收清单
+## 7. 验收清单
 
 - [ ] `color=0` 的宠物显示基础图标
 - [ ] `color=3` 的粉蝶（`500185`）显示粉色版 `171_500185_s3_森彩灵蝶.png`
 - [ ] 星彩个体（如 `500399` 星彩浮云，`color=0`）显示基础图标，**不是**异色
 - [ ] 物种无对应配色时回退到基础图标，不显示裂图
 - [ ] 昵称相同的两只宠物（如「粉蝶」「小蝶」）都能正确取图
+- [ ] 点击图标开始播放 8 帧动画，帧间隔约 100ms
+- [ ] 播放过程中图标**不抖动、容器不重排**
+- [ ] 鼠标移出后回到首帧并停止
+- [ ] 快速反复移入移出，不会出现多套动画叠加（定时器已清理）
