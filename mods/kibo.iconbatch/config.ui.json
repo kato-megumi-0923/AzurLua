@@ -14,9 +14,9 @@
     {
       "key": "maxskin",
       "type": "integer",
-      "label": "每个物种尝试的皮肤套数",
-      "description": "1=只导基础皮肤，4=默认（s1..s4）。不存在的皮肤会被跳过，调高只是多花时间。",
-      "min": 1,
+      "label": "异色皮肤套数上限",
+      "description": "0=只导基础配色；4=默认（额外尝试 s1..s4）。不存在的皮肤会先试探首帧再跳过，调高只是多花时间。",
+      "min": 0,
       "max": 8,
       "step": 1,
       "default": 4
@@ -25,11 +25,21 @@
       "key": "chunk",
       "type": "integer",
       "label": "每批处理物种数",
-      "description": "默认 20。调大更快但峰值显存更高。",
+      "description": "默认 5。每批要连发数十次加载并在同一帧内做回读和 PNG 编码，单次回调有 100ms 预算；设太大可能掉帧或被中断。",
       "min": 1,
       "max": 60,
       "step": 1,
-      "default": 20
+      "default": 5
+    },
+    {
+      "key": "unload_every",
+      "type": "integer",
+      "label": "每隔几批释放一次内存",
+      "description": "默认 8，0=不释放。分批只摊平卡顿，已加载的纹理仍会累积，定期调用 UnloadUnusedAssets 回收。",
+      "min": 0,
+      "max": 50,
+      "step": 1,
+      "default": 8
     }
   ]
 }
