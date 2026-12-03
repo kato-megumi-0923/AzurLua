@@ -1,16 +1,6 @@
 # kibo.iconexport — 奇波图标导出
 
-只读工具：把游戏里已经加载的奇波像素图标导出为 PNG。
-
-图标名有两种形式，都要匹配：
-
-```
-tex_icon_pet_<pet_id>_<变体>          基础皮肤
-tex_icon_pet_<pet_id>_s<皮肤>_<变体>  带皮肤（异色/特殊个体）
-```
-
-只匹配前一种会漏掉所有异色个体——同一个物种的基础皮肤是蓝色，异色个体是粉色，
-两种配色是**两张不同的图**，不是染色。
+只读工具：把游戏里已经加载的奇波像素图标（`tex_icon_pet_<pet_id>_<变体>`）导出为 PNG。
 
 ## 为什么是运行时导出
 
@@ -37,7 +27,8 @@ Resources.FindObjectsOfTypeAll(Sprite)   取全部已加载精灵（含未显示
 3. 打开图鉴/仓库，逐页停留 2–3 秒
 4. 图标写入 `<安装目录>/state/kibo.iconexport/icons/`
 
-导出目录写死在 `main.lua` 的 `local dir = [[...]]`，路径不同时改这一行。
+导出目录可在管理器设置里改（`outdir`），留空则用 `<安装目录>\state\kibo.iconexport\icons`。
+模组沙箱没有 `debug`/`os`，拿不到自身路径，所以路径只能由配置注入，不能自动推导。
 
 ## 色彩空间
 
@@ -52,6 +43,17 @@ local rt = CS.UnityEngine.RenderTexture(w, h, 0, RenderTextureFormat.ARGB32,
 ```
 
 旧版本导出的文件可以用 `python tools/fix-color.py <目录>` 反变换还原。
+
+## 资源与生命周期
+
+每张图会临时创建 `RenderTexture` 和 `Texture2D`。`Release()` 只归还表面，托管对象必须再
+`Object.Destroy()`，否则连续导出几百张会累积原生纹理（显存不释放）。
+
+去重表 `L_GameTpl.__iconseen` 只在内存里，重启游戏后为空。所以扫描时会先查
+`File.Exists`，磁盘上已有的直接标记跳过，不会重导覆盖。
+
+停用模组时 `on_stop` 会摘掉挂在 `L_GameTpl` 上的协程句柄并清空去重表，
+否则协程会一直留在游戏侧。
 
 ## 性能
 

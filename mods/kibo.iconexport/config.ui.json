@@ -12,6 +12,14 @@
       "max": 20,
       "step": 1,
       "default": 5
+    },
+    {
+      "key": "outdir",
+      "type": "text",
+      "label": "导出目录（绝对路径）",
+      "description": "留空则使用安装目录下的 state\\kibo.iconexport\\icons。换目录或分发给别人时填这一项。",
+      "max_length": 260,
+      "default": ""
     }
   ]
 }
