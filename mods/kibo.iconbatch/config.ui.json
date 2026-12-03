@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "title": "奇波图标批量导出",
+  "description": "直接枚举全部物种并主动加载每种皮肤的全部帧，包含未拥有的异色。不需要翻页。",
+  "fields": [
+    {
+      "key": "outdir",
+      "type": "text",
+      "label": "导出目录（绝对路径）",
+      "description": "留空则使用安装目录下的 state\\kibo.iconbatch\\icons。",
+      "max_length": 260,
+      "default": ""
+    },
+    {
+      "key": "maxskin",
+      "type": "integer",
+      "label": "每个物种尝试的皮肤套数",
+      "description": "1=只导基础皮肤，4=默认（s1..s4）。不存在的皮肤会被跳过，调高只是多花时间。",
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "default": 4
+    },
+    {
+      "key": "chunk",
+      "type": "integer",
+      "label": "每批处理物种数",
+      "description": "默认 20。调大更快但峰值显存更高。",
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "default": 20
+    }
+  ]
+}
