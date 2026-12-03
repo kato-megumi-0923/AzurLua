@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <filesystem>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -99,14 +100,28 @@ inline Manifest manifest(const fs::path& directory) {
         }
     } return m;
 }
-inline std::vector<Manifest> discover(const fs::path& root) {
+struct CachedManifest { fs::file_time_type modified; std::uintmax_t size; Manifest value; };
+using ManifestCache = std::map<fs::path,CachedManifest>;
+inline std::vector<Manifest> discover(const fs::path& root, ManifestCache& cache) {
+    ManifestCache current;
     std::vector<Manifest> result; std::set<std::string> ids; fs::create_directories(root / L"mods");
     for (auto& e : fs::directory_iterator(root / L"mods")) {
         if (!e.is_directory() || !fs::is_regular_file(e.path() / L"mod.ini")) continue;
-        auto m = manifest(e.path()); if (!ids.insert(m.id).second) throw std::runtime_error("Duplicate mod ID: " + m.id);
+        auto file = e.path() / L"mod.ini";
+        auto modified = fs::last_write_time(file);
+        auto size = fs::file_size(file);
+        auto old = cache.find(e.path());
+        Manifest m;
+        if(old != cache.end() && old->second.modified == modified && old->second.size == size){
+            m = old->second.value;
+            if(!fs::is_regular_file(child(e.path(),m.entry))) throw std::runtime_error("Lua entry missing");
+        }else m = manifest(e.path());
+        current.emplace(e.path(), CachedManifest{modified,size,m});
+        if (!ids.insert(m.id).second) throw std::runtime_error("Duplicate mod ID: " + m.id);
         m.enabled = GetPrivateProfileIntW(L"mods", path(m.id).c_str(), m.enabled ? 1 : 0, (root / L"enabled.ini").c_str()) != 0;
         result.push_back(std::move(m));
     }
+    cache.swap(current);
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; }); return result;
 }
 }

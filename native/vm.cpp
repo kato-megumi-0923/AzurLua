@@ -9,7 +9,7 @@ void budget(lua_State* l,lua_Debug*) { if(GetTickCount64()>vm(l).deadline)luaL_e
 int host_log(lua_State* l) { const char* id=luaL_checkstring(l,1);const char* text=luaL_checkstring(l,2);vm(l).log(id,text);return 0; }
 int host_report(lua_State* l) { const char* id=luaL_checkstring(l,1);const char* state=luaL_checkstring(l,2);const char* message=luaL_optstring(l,3,"");vm(l).statuses[id]={state,message};return 0; }
 int host_registry_body(lua_State* l) {
-    auto& v=vm(l);v.registry=discover(v.root);lua_newtable(l);int index=0;
+    auto& v=vm(l);v.registry=discover(v.root,v.manifest_cache);lua_newtable(l);int index=0;
     for(const auto& m:v.registry) {
         lua_newtable(l);
         for(auto pair:{std::pair{"id",m.id},std::pair{"name",m.name},std::pair{"version",m.version},std::pair{"entry",m.entry}}) {
@@ -91,13 +91,30 @@ void VM::start() {
     started=true;last_tick=GetTickCount64();log("runtime","LUA_READY Lua 5.4 modules initialized on Unity main thread");status("ready");
 }
 void VM::tick() {
-    if(failed)return;
+    auto clock=GetTickCount64();
+    if(failed){
+        if(clock-last_status>=1000){status("failed");last_status=clock;}
+        return;
+    }
+    if(clock<retry_at)return;
     try{
         if(!started)start();
         if(GetCurrentThreadId()!=main_thread)throw std::runtime_error("Tick arrived on a different thread");
         auto now=GetTickCount64();double dt=static_cast<double>(now-last_tick)/1000.0;last_tick=now;deadline=now+100;
         int top=lua_gettop(lua);lua_getglobal(lua,"__AZML_TICK");lua_pushnumber(lua,dt);
-        if(lua_pcall(lua,1,0,0)!=LUA_OK){const char* error=lua_tostring(lua,-1);throw std::runtime_error(error?error:"Lua tick failed");}lua_settop(lua,top);
+        int result=lua_pcall(lua,1,0,0);
+        if(result!=LUA_OK){
+            const char* text=lua_tostring(lua,-1);
+            std::string reason=text?text:"Lua tick failed";
+            lua_settop(lua,top);
+            if(result!=LUA_ERRRUN || ++tick_errors>=3)throw std::runtime_error(reason);
+            retry_at=now+500;
+            log("runtime","Tick interrupted: "+reason);
+            status("retrying");
+            return;
+        }
+        lua_settop(lua,top);
+        tick_errors=0;
         if(now-last_status>=500){status("ready");last_status=now;}
     }catch(const std::exception& e){failed=true;log("runtime",std::string("FAILED ")+e.what());status("failed");}
 }

@@ -1,4 +1,5 @@
 #include "vm.hpp"
+#include "version.hpp"
 #include "MinHook.h"
 #include <atomic>
 #include <cstring>
@@ -18,7 +19,7 @@ void update(void* instance,const void* method) {
 DWORD initialize_cpp() {
     try {
         auto root=azml::module_path(module).parent_path();runtime=new azml::VM(root);
-        runtime->log("runtime","AzurLuaHost 0.2.2 starting; waiting for IL2CPP");runtime->status("waiting_for_il2cpp");
+        runtime->log("runtime","AzurLuaHost " AZURLUA_HOST_VERSION " (build " AZURLUA_BUILD_VERSION ") starting; waiting for IL2CPP");runtime->status("waiting_for_il2cpp");
         wchar_t graphics[32768]{};
         GetPrivateProfileStringW(L"loader",L"graphics_library",L"",graphics,32768,(root/L"loader.ini").c_str());
         if(graphics[0]) {

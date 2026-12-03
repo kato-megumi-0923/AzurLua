@@ -8,6 +8,9 @@ public:
     fs::path root;
     lua_State* lua = nullptr;
     std::map<std::string, ModStatus> statuses;
+    ManifestCache manifest_cache;
+    unsigned tick_errors = 0;
+    ULONGLONG retry_at = 0;
     std::vector<Manifest> registry;
     DWORD main_thread = 0;
     ULONGLONG deadline = 0, last_status = 0, last_tick = 0, last_status_warning = 0;
