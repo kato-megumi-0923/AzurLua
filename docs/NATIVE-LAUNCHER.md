@@ -9,3 +9,5 @@ The bridge exposes fixed local actions only. It uses the existing Store and conf
 Uninstall validates the native setup helper against the install catalog, restores the original ASAR only when the current archive matches the calculated adapter or the verified legacy local adapter, then removes matching owned helpers. Modified archives, corrupted backups and running launchers prevent removal of integration helpers; exit the launcher and retry. Backups and module preferences are preserved.
 
 The previous floating launcher companion is not included. A changed launcher build needs separate compatibility validation. International launcher resources have not been verified.
+
+日服启动器可以通过管理器的「打开启动器」按钮启动。在「设置 → 启动器（选填）」选择 `AZUPRO_JP_Gamelauncher.exe`，保存后回到主界面即可。选择日服启动器时，「接入启动器」会显示「日服不支持接入」。
