@@ -56,20 +56,51 @@ namespace AzLua {
         }
     }
 
-    internal static class UiStyle {
-        static float dpiScale = 0f;
-        internal static float Scale {
-            get {
-                if (dpiScale <= 0f) {
-                    try {
-                        using (var g = Graphics.FromHwnd(IntPtr.Zero))
-                            dpiScale = Math.Max(1f, g.DpiX / 96f);
-                    } catch { dpiScale = 1f; }
-                }
-                return dpiScale;
+    public class MonitorDpiForm : Form {
+        internal int WindowDpi { get; private set; }
+        public MonitorDpiForm(){ WindowDpi=(int)Math.Round(UiStyle.Scale*96); AutoScaleMode=AutoScaleMode.None; }
+        void ApplyDpi(int dpi){
+            if(dpi<=0||WindowDpi==dpi)return;
+            float factor=(float)dpi/WindowDpi;
+            WindowDpi=dpi;
+            Scale(new SizeF(factor,factor));
+            UpdateListMetrics(this);
+            Invalidate(true);
+        }
+        void UpdateListMetrics(Control parent){
+            foreach(Control child in parent.Controls){
+                var list=child as ModListBox;
+                if(list!=null)list.ItemHeight=UiStyle.Pixels(list,64);
+                if(child.HasChildren)UpdateListMetrics(child);
             }
         }
+        protected override void OnShown(EventArgs e){
+            using(var graphics=CreateGraphics())ApplyDpi((int)Math.Round(graphics.DpiX));
+            base.OnShown(e);
+        }
+        protected override void WndProc(ref Message m){
+            if(m.Msg==0x02E0 && m.LParam!=IntPtr.Zero){
+                var rect=(NativeRect)System.Runtime.InteropServices.Marshal.PtrToStructure(m.LParam,typeof(NativeRect));
+                ApplyDpi((int)(m.WParam.ToInt64()&0xffff));
+                SetBounds(rect.Left,rect.Top,rect.Right-rect.Left,rect.Bottom-rect.Top);
+                m.Result=IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct NativeRect { public int Left,Top,Right,Bottom; }
+    }
+
+    internal static class UiStyle {
+        internal static float Scale {
+            get { using(var g=Graphics.FromHwnd(IntPtr.Zero))return g.DpiX/96f; }
+        }
         internal static int S(int px) { return (int)Math.Round(px * Scale); }
+        internal static int Pixels(Control control,int px) {
+            var form=control.FindForm() as MonitorDpiForm;
+            return form==null?S(px):(int)Math.Round(px*form.WindowDpi/96f);
+        }
 
         internal static readonly Color CanvasBg = Color.FromArgb(245, 247, 250);
         internal static readonly Color CardBg = Color.White;
@@ -258,7 +289,7 @@ namespace AzLua {
 
         public ModListBox() {
             DrawMode = DrawMode.OwnerDrawFixed;
-            ItemHeight = UiStyle.S(64);
+            ItemHeight = UiStyle.Pixels(this,64);
             BorderStyle = BorderStyle.None;
             BackColor = UiStyle.CardBg;
             IntegralHeight = false;
@@ -287,7 +318,7 @@ namespace AzLua {
             int idx = IndexFromPoint(e.Location);
             if (idx >= 0 && idx < Items.Count && e.Button == MouseButtons.Left) {
                 SelectedIndex = idx;
-                if (e.X >= UiStyle.S(8) && e.X <= UiStyle.S(48)) {
+                if (e.X >= UiStyle.Pixels(this,8) && e.X <= UiStyle.Pixels(this,48)) {
                     var row = Items[idx] as ModRowItem;
                     if (row != null && ModToggled != null)
                         ModToggled(row.Mod, !row.Mod.Enabled);
@@ -315,25 +346,25 @@ namespace AzLua {
 
             if (selected) {
                 using (var bar = new SolidBrush(UiStyle.Accent))
-                    g.FillRectangle(bar, e.Bounds.X, e.Bounds.Y + UiStyle.S(8), UiStyle.S(3), e.Bounds.Height - UiStyle.S(16));
+                    g.FillRectangle(bar, e.Bounds.X, e.Bounds.Y + UiStyle.Pixels(this,8), UiStyle.Pixels(this,3), e.Bounds.Height - UiStyle.Pixels(this,16));
             }
 
             // 底部分割线
             using (var sep = new Pen(UiStyle.Divider, 1f))
-                g.DrawLine(sep, e.Bounds.X + UiStyle.S(16), e.Bounds.Bottom - 1, e.Bounds.Right - UiStyle.S(16), e.Bounds.Bottom - 1);
+                g.DrawLine(sep, e.Bounds.X + UiStyle.Pixels(this,16), e.Bounds.Bottom - 1, e.Bounds.Right - UiStyle.Pixels(this,16), e.Bounds.Bottom - 1);
 
             // 自定义圆角复选框
-            int cbSize = UiStyle.S(20);
-            var cbRect = new Rectangle(e.Bounds.X + UiStyle.S(18), e.Bounds.Y + (e.Bounds.Height - cbSize) / 2, cbSize, cbSize);
-            using (var cbPath = UiStyle.RoundedRect(cbRect, UiStyle.S(5))) {
+            int cbSize = UiStyle.Pixels(this,20);
+            var cbRect = new Rectangle(e.Bounds.X + UiStyle.Pixels(this,18), e.Bounds.Y + (e.Bounds.Height - cbSize) / 2, cbSize, cbSize);
+            using (var cbPath = UiStyle.RoundedRect(cbRect, UiStyle.Pixels(this,5))) {
                 if (row.Mod.Enabled) {
                     using (var fill = new SolidBrush(UiStyle.Accent))
                         g.FillPath(fill, cbPath);
-                    using (var pen = new Pen(Color.White, 2f * UiStyle.Scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                    using (var pen = new Pen(Color.White, 2f * g.DpiX / 96f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
                         g.DrawLines(pen, new[] {
-                            new Point(cbRect.X + UiStyle.S(5), cbRect.Y + UiStyle.S(10)),
-                            new Point(cbRect.X + UiStyle.S(9), cbRect.Y + UiStyle.S(14)),
-                            new Point(cbRect.X + UiStyle.S(15), cbRect.Y + UiStyle.S(6))
+                            new Point(cbRect.X + UiStyle.Pixels(this,5), cbRect.Y + UiStyle.Pixels(this,10)),
+                            new Point(cbRect.X + UiStyle.Pixels(this,9), cbRect.Y + UiStyle.Pixels(this,14)),
+                            new Point(cbRect.X + UiStyle.Pixels(this,15), cbRect.Y + UiStyle.Pixels(this,6))
                         });
                     }
                 } else {
@@ -355,9 +386,9 @@ namespace AzLua {
                 pillBg = UiStyle.AccentSoft; pillFg = UiStyle.Accent;
             }
             var stSize = TextRenderer.MeasureText(st, pillFont);
-            int pillW = Math.Max(UiStyle.S(68), stSize.Width + UiStyle.S(18));
-            int pillH = UiStyle.S(24);
-            var pillRect = new Rectangle(e.Bounds.Right - pillW - UiStyle.S(16), e.Bounds.Y + (e.Bounds.Height - pillH) / 2, pillW, pillH);
+            int pillW = Math.Max(UiStyle.Pixels(this,68), stSize.Width + UiStyle.Pixels(this,18));
+            int pillH = UiStyle.Pixels(this,24);
+            var pillRect = new Rectangle(e.Bounds.Right - pillW - UiStyle.Pixels(this,16), e.Bounds.Y + (e.Bounds.Height - pillH) / 2, pillW, pillH);
             using (var pPath = UiStyle.RoundedRect(pillRect, pillH / 2))
             using (var pBrush = new SolidBrush(pillBg))
                 g.FillPath(pBrush, pPath);
@@ -365,10 +396,10 @@ namespace AzLua {
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 
             // 中间文字区
-            int textX = e.Bounds.X + UiStyle.S(52);
-            int textW = Math.Max(UiStyle.S(80), pillRect.X - textX - UiStyle.S(12));
-            var titleRect = new Rectangle(textX, e.Bounds.Y + UiStyle.S(10), textW, UiStyle.S(24));
-            var subRect = new Rectangle(textX, e.Bounds.Y + UiStyle.S(35), textW, UiStyle.S(20));
+            int textX = e.Bounds.X + UiStyle.Pixels(this,52);
+            int textW = Math.Max(UiStyle.Pixels(this,80), pillRect.X - textX - UiStyle.Pixels(this,12));
+            var titleRect = new Rectangle(textX, e.Bounds.Y + UiStyle.Pixels(this,10), textW, UiStyle.Pixels(this,24));
+            var subRect = new Rectangle(textX, e.Bounds.Y + UiStyle.Pixels(this,35), textW, UiStyle.Pixels(this,20));
             TextRenderer.DrawText(g, row.Mod.Name, titleFont, titleRect, UiStyle.TextMain,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             string subText = row.Mod.Id + "  ·  v" + row.Mod.Version;
@@ -377,7 +408,7 @@ namespace AzLua {
         }
     }
 
-    internal sealed class SettingsDialog : Form {
+    internal sealed class SettingsDialog : MonitorDpiForm {
         readonly TextBox gameBox = new TextBox(), launcherBox = new TextBox();
         public string GamePath { get { return gameBox.Text.Trim(); } }
         public string LauncherPath { get { return launcherBox.Text.Trim(); } }
@@ -405,9 +436,26 @@ namespace AzLua {
             toolCard.Controls.Add(toolTitle);
 
             var flow = new FlowLayoutPanel { Location = new Point(UiStyle.S(14), UiStyle.S(40)), Size = new Size(UiStyle.S(516), UiStyle.S(42)), BackColor = UiStyle.CardBg, WrapContents = false };
-            flow.Controls.Add(MakeToolBtn("启动前自检", onCheck, false));
+            var checkBtn = MakeToolBtn("启动前自检", onCheck, false);
+            gameBox.TextChanged += (s, e) => {
+                checkBtn.Enabled = String.Equals(GamePath, (initialGame ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+                checkBtn.Text = checkBtn.Enabled ? "启动前自检" : "请先保存设置";
+                checkBtn.FitWidth(72, 20);
+            };
+            flow.Controls.Add(checkBtn);
             flow.Controls.Add(MakeToolBtn("窗口快捷键", onHotkey, false));
-            flow.Controls.Add(MakeToolBtn("接入启动器", onIntegrate, false));
+            var integrationBtn = MakeToolBtn("接入启动器", onIntegrate, false);
+            Action updateIntegration = () => {
+                string path = LauncherPath.Trim('"');
+                string fileName = path.Substring(path.LastIndexOfAny(new[] {'\\', '/'}) + 1);
+                bool isJapaneseLauncher = String.Equals(fileName, "AZUPRO_JP_Gamelauncher.exe", StringComparison.OrdinalIgnoreCase);
+                integrationBtn.Enabled = !isJapaneseLauncher;
+                integrationBtn.Text = isJapaneseLauncher ? "日服不支持接入" : "接入启动器";
+                integrationBtn.FitWidth(72, 20);
+            };
+            launcherBox.TextChanged += (s, e) => updateIntegration();
+            updateIntegration();
+            flow.Controls.Add(integrationBtn);
             flow.Controls.Add(MakeToolBtn("运行日志", onLogs, false));
             flow.Controls.Add(MakeToolBtn("卸载 AzurLua", onUninstall, true));
             toolCard.Controls.Add(flow);

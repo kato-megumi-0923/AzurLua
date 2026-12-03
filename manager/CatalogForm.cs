@@ -7,7 +7,7 @@ using System.Diagnostics;
 using System.Windows.Forms;
 
 namespace AzLua {
-    public class CatalogForm : Form {
+    public class CatalogForm : MonitorDpiForm {
         readonly ModCatalog service;
         readonly TextBox search = new TextBox();
         readonly ListView list = new ListView();

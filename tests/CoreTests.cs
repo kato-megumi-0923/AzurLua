@@ -26,6 +26,26 @@ static class CoreTests {
         }
         var imported=store.Import(good);Require(store.Config.Enabled[imported.Id]==false,"Import was automatically enabled");
         var options=new Dictionary<string,string>{{"hero_id","1001"},{"label","中文角色"}};store.SaveOptions(imported,options);Require(store.ReadOptions(imported)["label"]=="中文角色","Unicode configuration roundtrip");
+        Reject(()=>store.Import(good),"Import replaced a complete duplicate");
+        store.SetEnabled(imported,true,store.Scan(new List<string>()));
+        string modState=Path.Combine(root,"state",imported.Id);Directory.CreateDirectory(modState);
+        string export=Path.Combine(modState,"inventory.json");File.WriteAllText(export,"previous export");
+        string entry=Path.Combine(imported.Directory,imported.Entry);
+        File.Move(entry,entry+".old");
+        errors.Clear();Require(!store.Scan(errors).Any(x=>x.Id==imported.Id)&&errors.Count==1,"Broken import did not disappear from the list");
+        string repairBackup;
+        imported=store.Import(good,out repairBackup);
+        Require(imported.Enabled&&File.Exists(entry)&&File.Exists(Path.Combine(repairBackup,"main.lua.old")),"Repair lost the prior enable choice, entry or backup");
+        Require(store.ReadOptions(imported)["label"]=="中文角色"&&File.ReadAllText(export)=="previous export","Repair changed configuration or export");
+        string manifest=Path.Combine(imported.Directory,"mod.ini");File.Delete(manifest);
+        imported=store.Import(good,out repairBackup);
+        Require(File.Exists(manifest)&&File.Exists(Path.Combine(repairBackup,"main.lua")),"Missing manifest was not repaired");
+        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("id=imported","id=other"));File.Delete(entry);
+        Reject(()=>store.Import(good),"Repair moved an incomplete mod with a different ID");
+        Require(File.ReadAllText(manifest).Contains("id=other"),"Repair changed the other mod");
+        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("id=other","id=imported"));
+        store.Import(good,out repairBackup);
+        Console.WriteLine("PASS damaged mod import repair, retained settings and exports, complete or different ID preserved");
         Require(store.LiveStatus()==null,"Nonexistent runtime treated as connected");
         string client=Path.Combine(root,"国际服 Client");Directory.CreateDirectory(client);
         store.Config.Game=Path.Combine(client,"International Client.exe");store.Config.Launcher="";

@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using System.Windows.Forms;
 
 namespace AzLua {
-    public class ModUiForm : Form {
+    public class ModUiForm : MonitorDpiForm {
         readonly Store store;
         readonly Mod mod;
         readonly ModUiSchema schema;

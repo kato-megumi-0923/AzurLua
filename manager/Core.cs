@@ -96,7 +96,20 @@ namespace AzLua {
         public static void Write(string file,string value,Encoding encoding) { Write(file,value,encoding,null,false); }
         static void Write(string file,string value,Encoding encoding,string backup,bool createOnly) {
             string temp=file+".tmp-"+Guid.NewGuid().ToString("N");
-            try { File.WriteAllText(temp,value,encoding);if(!createOnly&&(backup!=null||File.Exists(file)))File.Replace(temp,file,backup);else File.Move(temp,file); }
+            try {
+                File.WriteAllText(temp,value,encoding);
+                for(int attempt=0;;attempt++){
+                    try{
+                        if(!createOnly&&(backup!=null||File.Exists(file)))File.Replace(temp,file,backup);
+                        else File.Move(temp,file);
+                        break;
+                    }catch(IOException error){
+                        int code=error.HResult&0xffff;
+                        if(attempt>=3||(code!=32&&code!=33))throw;
+                        System.Threading.Thread.Sleep(10*(attempt+1));
+                    }
+                }
+            }
             finally { if(File.Exists(temp))File.Delete(temp); }
         }
         public void Save() {
@@ -108,10 +121,19 @@ namespace AzLua {
         }
         internal void SaveConfigurationOnly(){Write(Path.Combine(Root,"settings.json"),Json.Serialize(Config),new UTF8Encoding(false));}
         void SaveUnlocked() {
-            SaveConfigurationOnly();
             var ini=new StringBuilder("[mods]\r\n");
             foreach(var entry in Config.Enabled.OrderBy(x=>x.Key))ini.Append(entry.Key+"="+(entry.Value?"1":"0")+"\r\n");
-            string path=Path.Combine(Root,"enabled.ini");Write(path,ini.ToString(),Encoding.Unicode);
+            string path=Path.Combine(Root,"enabled.ini");
+            string settings=Path.Combine(Root,"settings.json");
+            string backup=File.Exists(settings)?settings+".previous-"+Guid.NewGuid().ToString("N"):null;
+            Write(settings,Json.Serialize(Config),new UTF8Encoding(false),backup,backup==null);
+            try{Write(path,ini.ToString(),Encoding.Unicode);}
+            catch{
+                if(backup==null)File.Delete(settings);
+                else File.Replace(backup,settings,null);
+                throw;
+            }
+            if(backup!=null)File.Delete(backup);
             WritePrivateProfileString(null,null,null,path);
         }
         internal string Requested(string id) {
@@ -139,25 +161,33 @@ namespace AzLua {
             while(current!=null&&current.Length>=prefix.Length){if(File.Exists(current)||Directory.Exists(current))NoLinks(current);current=Path.GetDirectoryName(current);}
             return path;
         }
-        public static Mod ReadMod(string root) {
+        public static Mod ReadMod(string root) { return ReadMod(root,null); }
+        static Mod ReadMod(string root,string expectedId) {
             NoLinks(root);string file=Path.Combine(root,"mod.ini");NoLinks(file);
-            if(new FileInfo(file).Length>16384)throw new Exception("mod.ini 超过 16 KiB。");
+            if(new FileInfo(file).Length>16384)throw new InvalidDataException("mod.ini 超过 16 KiB。");
             var values=new Dictionary<string,string>();string section="";
             var allowed=new HashSet<string>(new[]{"api","id","name","version","entry","description","depends","enabled"});
             foreach(string raw in File.ReadAllLines(file,Encoding.UTF8)){
                 string line=raw.Trim();if(line.Length==0||line.StartsWith(";")||line.StartsWith("#"))continue;
-                if(line.StartsWith("[")){section=line;if(section!="[mod]")throw new Exception("未知模组分区。");continue;}
-                int at=line.IndexOf('=');if(section!="[mod]"||at<1)throw new Exception("清单格式错误。");
-                string key=line.Substring(0,at).Trim();if(!allowed.Contains(key)||values.ContainsKey(key))throw new Exception("未知或重复字段："+key);
+                if(line.StartsWith("[")){section=line;if(section!="[mod]")throw new InvalidDataException("未知模组分区。");continue;}
+                int at=line.IndexOf('=');if(section!="[mod]"||at<1)throw new InvalidDataException("清单格式错误。");
+                string key=line.Substring(0,at).Trim();if(!allowed.Contains(key)||values.ContainsKey(key))throw new InvalidDataException("未知或重复字段："+key);
                 values.Add(key,line.Substring(at+1).Trim());
             }
             Func<string,string> get=k=>values.ContainsKey(k)?values[k]:"";
-            if(get("api")!="azlua1"||!Id(get("id")))throw new Exception("需要 api=azlua1 和合法模组 ID。");
-            string entry=get("entry");string script=Local(root,entry);
-            if(!entry.EndsWith(".lua",StringComparison.OrdinalIgnoreCase)||!File.Exists(script))throw new Exception("缺少 Lua 入口文件。");
-            if(get("enabled")!="true"&&get("enabled")!="false")throw new Exception("enabled 必须是 true 或 false。");
+            if(get("api")!="azlua1"||!Id(get("id")))throw new InvalidDataException("需要 api=azlua1 和合法模组 ID。");
+            if(expectedId!=null&&get("id")!=expectedId)throw new IOException("目标目录中的模组 ID 不匹配，已保留原目录："+root);
+            string entry=get("entry");
+            if(!entry.EndsWith(".lua",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("缺少 Lua 入口文件。");
+            string script=Local(root,entry);
+            FileAttributes scriptAttributes;
+            try{scriptAttributes=File.GetAttributes(script);}
+            catch(FileNotFoundException){throw new InvalidDataException("缺少 Lua 入口文件。");}
+            catch(DirectoryNotFoundException){throw new InvalidDataException("缺少 Lua 入口文件。");}
+            if((scriptAttributes&FileAttributes.Directory)!=0)throw new InvalidDataException("缺少 Lua 入口文件。");
+            if(get("enabled")!="true"&&get("enabled")!="false")throw new InvalidDataException("enabled 必须是 true 或 false。");
             string[] deps=get("depends").Length==0?new string[0]:get("depends").Split(',').Select(x=>x.Trim()).ToArray();
-            if(deps.Length>32||deps.Any(x=>!Id(x)||x==get("id"))||deps.Distinct().Count()!=deps.Length)throw new Exception("模组依赖无效。");
+            if(deps.Length>32||deps.Any(x=>!Id(x)||x==get("id"))||deps.Distinct().Count()!=deps.Length)throw new InvalidDataException("模组依赖无效。");
             return new Mod{Id=get("id"),Name=get("name").Length==0?get("id"):get("name"),Version=get("version"),Description=get("description"),Entry=entry,Directory=Path.GetFullPath(root),Depends=deps,Enabled=get("enabled")=="true"};
         }
         public List<Mod> Scan(List<string> errors) {
@@ -186,7 +216,9 @@ namespace AzLua {
             try { Order(all);Config.Enabled[mod.Id]=enabled;Save(); }
             catch { mod.Enabled=previous;if(hadValue)Config.Enabled[mod.Id]=priorValue;else Config.Enabled.Remove(mod.Id);throw; }
         }
-        public Mod Import(string zipFile) {
+        public Mod Import(string zipFile) { string backup;return Import(zipFile,out backup); }
+        internal Mod Import(string zipFile,out string backup) {
+            backup=null;
             string stage=Path.Combine(Root,".import-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);
             try {
                 using(var zip=ZipFile.OpenRead(zipFile)){
@@ -202,10 +234,43 @@ namespace AzLua {
                 }
                 string[] found=Directory.GetFiles(stage,"mod.ini",SearchOption.AllDirectories);
                 if(found.Length!=1)throw new Exception("压缩包需要且只能包含一个 mod.ini。");
-                Mod mod=ReadMod(Path.GetDirectoryName(found[0]));string destination=Local(ModsPath,mod.Id);
-                var errors=new List<string>();if(Directory.Exists(destination)||Scan(errors).Any(x=>x.Id==mod.Id))throw new Exception("已存在相同 ID 的模组。");
-                Config.Enabled[mod.Id]=false;Save();Directory.Move(mod.Directory,destination);return ReadMod(destination);
+                Mod mod=ReadMod(Path.GetDirectoryName(found[0]));
+                using(LockModChanges()){
+                    Config=new Store(Root).Config;
+                    string destination=Local(ModsPath,mod.Id);
+                    if(Scan(new List<string>()).Any(x=>x.Id==mod.Id))throw new Exception("已存在相同 ID 的完整模组。请在模组列表中查找 "+mod.Id+"。");
+                    if(Directory.Exists(destination)){
+                        backup=RepairModImport(mod,destination);
+                        bool preference;
+                        if(Config.Enabled.TryGetValue(mod.Id,out preference))mod.Enabled=preference;
+                    }else{
+                        if(File.Exists(destination))throw new IOException("同名文件占用了模组目录："+destination);
+                        Config.Enabled[mod.Id]=false;SaveUnlocked();
+                        Directory.Move(mod.Directory,destination);
+                        mod.Enabled=false;
+                    }
+                    mod.Directory=destination;
+                    return mod;
+                }
             }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+        }
+        string RepairModImport(Mod mod,string destination) {
+            NoLinks(destination);
+            try{
+                ReadMod(destination,mod.Id);
+                throw new Exception("目标目录已有完整模组，已保留原目录："+destination);
+            }catch(InvalidDataException){}catch(FileNotFoundException){}
+            if(GameRunning())throw new Exception("发现残缺模组 "+mod.Id+"。请退出游戏后重新导入 ZIP，管理器会备份并修复它。");
+            string backup=Local(Root,Path.Combine("backups","mod-repairs",mod.Id+"-"+Guid.NewGuid().ToString("N")));
+            Directory.CreateDirectory(Path.GetDirectoryName(backup));
+            Directory.Move(destination,backup);
+            try{Directory.Move(mod.Directory,destination);}
+            catch(Exception error){
+                try{Directory.Move(backup,destination);}
+                catch(Exception rollback){throw new IOException("修复失败，旧文件仍在备份目录："+backup,new AggregateException(error,rollback));}
+                throw;
+            }
+            return backup;
         }
         public void DeleteMod(Mod mod, IEnumerable<Mod> all) {
             if(mod==null)throw new Exception("请先选择一个模组。");
@@ -230,9 +295,20 @@ namespace AzLua {
             NoLinks(path);
             using(var file=File.OpenRead(path))using(var sha=SHA256.Create()){
                 string hash=BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
-                // Official installer proxy and the proxy shipped in the 0.2.19 portable ZIP.
-                return hash=="8ED6ACE3C4500A185F49A5E8C978789100DBEEA3FB7848BCC4E6170266967D63"
-                    ||hash=="B7CACB479E4419C84DAA6851FA98EF5F8B60104835C57ADFE41039714FFDB09A";
+                using(var resource=typeof(Store).Assembly.GetManifestResourceStream("azurlua.proxy.sha256")){
+                    if(resource!=null)using(var reader=new StreamReader(resource)){
+                        if(String.Equals(reader.ReadToEnd().Trim(),hash,StringComparison.OrdinalIgnoreCase))return true;
+                    }
+                }
+                using(var legacy=typeof(Store).Assembly.GetManifestResourceStream("azurlua.legacy-proxies.sha256")){
+                    if(legacy==null)return false;
+                    using(var reader=new StreamReader(legacy)){
+                        string line;
+                        while((line=reader.ReadLine())!=null)
+                            if(String.Equals(line.Trim(),hash,StringComparison.OrdinalIgnoreCase))return true;
+                    }
+                }
+                return false;
             }
         }
         internal static bool IsAzurLuaBootstrap(string path) {
@@ -265,11 +341,13 @@ namespace AzLua {
             if(!File.Exists(runtime)||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))throw new Exception("Lua 运行时不完整。");
             string proxy=Path.Combine(Path.GetDirectoryName(Config.Game),"xinput1_4.dll");if(!File.Exists(proxy))throw new Exception("XInput 启动入口不存在。");
             string ini=Path.Combine(Path.GetDirectoryName(Config.Game),"azurlua-bootstrap.ini");
-            string activeIni=File.Exists(ini)?ini:@"E:\APMI_Local\apmi-xinput.ini";
+            string explicitIni=Environment.GetEnvironmentVariable("APMI_XINPUT_CONFIG");
+            string activeIni=String.IsNullOrEmpty(explicitIni)?ini:explicitIni;
             string result="自检通过："+mods.Count(x=>x.Enabled)+" 个 Lua 模组已启用。";
             if(File.Exists(activeIni)&&LoaderSetting(activeIni,"Enabled")=="1"
                 &&String.Equals(LoaderSetting(activeIni,"Game"),Path.GetFullPath(Config.Game),StringComparison.OrdinalIgnoreCase)
                 &&String.Equals(LoaderSetting(activeIni,"Library"),runtime,StringComparison.OrdinalIgnoreCase))return result;
+            if(!String.IsNullOrEmpty(explicitIni))throw new Exception("APMI_XINPUT_CONFIG 指定的引导配置与当前安装不匹配："+explicitIni);
             if(!repairBootstrap)throw new Exception("XInput 尚未指向此游戏及 Lua 运行时，请运行安装脚本。");
             if(!IsKnownProxy(proxy))throw new Exception("无法确认现有 xinput1_4.dll 属于 AzurLua。已保留文件，请先确认它的来源。");
             WriteBootstrap(ini,true);

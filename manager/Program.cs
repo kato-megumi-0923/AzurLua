@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 namespace AzLua {
-    public class MainForm : Form {
+    public class MainForm : MonitorDpiForm {
         readonly Store store;
         public event EventHandler ManagerHotkeyRequested;
         internal void SetShellStatus(string text){Report(text);}
@@ -434,11 +434,26 @@ namespace AzLua {
             if(detailDesc.Text!=nextDesc)detailDesc.Text=nextDesc;
             string deps=mod.Depends==null||mod.Depends.Length==0?"无":String.Join(", ",mod.Depends);
             string receipt=s==null?"尚无当前会话回执":State(s.state)+(String.IsNullOrEmpty(s.message)?"":"："+s.message);
-            string nextMeta="入口脚本："+mod.Entry+Environment.NewLine+"模组依赖："+deps+Environment.NewLine+"运行回执："+receipt;
+            string stateDir=Path.Combine(store.Root,"state",mod.Id);
+            string stateLine=(Directory.Exists(stateDir)||mod.Id=="home.inventory")?(Environment.NewLine+"导出目录："+stateDir):"";
+            string nextMeta="入口脚本："+mod.Entry+Environment.NewLine+"模组依赖："+deps+stateLine+Environment.NewLine+"运行回执："+receipt;
             if(detailMeta.Text!=nextMeta)detailMeta.Text=nextMeta;
         }
 
-        void Import(){using(var d=new OpenFileDialog{Filter="Lua 模组包|*.zip",CheckFileExists=true})if(d.ShowDialog(this)==DialogResult.OK){var mod=store.Import(d.FileName);RefreshMods();Report("已导入 "+mod.Name+"，当前关闭，可勾选启用。");}}
+        void Import(){
+            using(var d=new OpenFileDialog{Filter="Lua 模组包|*.zip",CheckFileExists=true}){
+                if(d.ShowDialog(this)!=DialogResult.OK)return;
+                string backup;
+                var mod=store.Import(d.FileName,out backup);
+                RefreshMods();
+                if(backup==null)Report("已导入 "+mod.Name+"，当前关闭，可勾选启用。");
+                else{
+                    string message="已修复 "+mod.Name+"。旧文件备份："+backup;
+                    Report(message);
+                    SoftMessageBox.Show(this,message,"修复模组",SoftMessageKind.Success);
+                }
+            }
+        }
         void DeleteCurrentMod(){
             var mod=Selected();
             string tip="确定要删除模组「"+mod.Name+"」("+mod.Id+") 吗？\n\n将移除其模组目录与配置（保留 state 导出数据）。";
