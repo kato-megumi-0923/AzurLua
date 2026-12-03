@@ -14,13 +14,17 @@ $modLuaFiles = @(Get-ChildItem -LiteralPath runtime -Recurse -File -Filter '*.lu
 if ($LASTEXITCODE -ne 0) { throw 'Lua syntax check failed.' }
 $modCsc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $modReferences = @('/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll')
-& $modCsc /nologo /utf8output /target:winexe /platform:x64 /optimize+ /out:dist\AzurLuaModManager.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs
+$modManagerSources = @('manager\Core.cs','manager\LightThemeUi.cs','manager\Program.cs','manager\ManagerShell.cs','manager\ModUi.cs','manager\ModUiForm.cs','manager\ModCatalog.cs','manager\ModUpdater.cs','manager\CatalogForm.cs')
+$modManagerResources = @('/win32icon:manager\icons\app.ico','/win32manifest:manager\app.manifest','/resource:manager\icons\app.png,app_icon.png')
+(Get-FileHash -LiteralPath 'proxy\build\xinput1_4.dll' -Algorithm SHA256).Hash | Set-Content -LiteralPath 'build\proxy.sha256' -Encoding Ascii
+$modReferences += @('/resource:build\proxy.sha256,azurlua.proxy.sha256','/resource:manager\legacy-proxies.sha256,azurlua.legacy-proxies.sha256')
+& $modCsc /nologo /utf8output /target:winexe /platform:x64 /optimize+ /out:dist\AzurLuaModManager.exe @modReferences @modManagerResources @modManagerSources
 if ($LASTEXITCODE -ne 0) { throw 'Manager build failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /optimize+ /main:AzLua.LauncherBridge /out:dist\AzurLuaLauncherBridge.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs manager\LauncherBridge.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /optimize+ /main:AzLua.LauncherBridge /out:dist\AzurLuaLauncherBridge.exe @modReferences @modManagerSources manager\LauncherBridge.cs
 if ($LASTEXITCODE -ne 0) { throw 'Launcher bridge build failed.' }
 & $modCsc /nologo /utf8output /target:winexe /platform:x64 /optimize+ /main:AzLua.NativeLauncherSetup /out:dist\AzurLuaLauncherSetup.exe @modReferences manager\Core.cs manager\NativeLauncherSetup.cs
 if ($LASTEXITCODE -ne 0) { throw 'Native launcher setup build failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:ModUiTests /out:build\ModUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\ModUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:ModUiTests /out:build\ModUiTests.exe @modReferences @modManagerSources tests\ModUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Mod configuration UI tests build failed.' }
 & .\build\ModUiTests.exe (Join-Path $PSScriptRoot ('build\mod-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))) (Join-Path $PSScriptRoot 'docs\examples\config.ui.json')
 if ($LASTEXITCODE -ne 0) { throw 'Mod configuration UI tests failed.' }
@@ -32,22 +36,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Catalog tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Module update tests build failed.' }
 & .\build\ModUpdateTests.exe (Join-Path $PSScriptRoot ('build\update-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Module update tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:ManagerShellTests /out:build\ManagerShellTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\ManagerShellTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:ManagerShellTests /out:build\ManagerShellTests.exe @modReferences @modManagerSources tests\ManagerShellTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Manager hotkey tests build failed.' }
 & .\build\ManagerShellTests.exe (Join-Path $PSScriptRoot ('build\hotkey-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Manager hotkey tests failed.' }
 
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:CatalogUiTests /out:build\CatalogUiTests.exe @modReferences manager\Core.cs manager\ModUi.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\CatalogUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:CatalogUiTests /out:build\CatalogUiTests.exe @modReferences manager\Core.cs manager\ModUi.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\LightThemeUi.cs manager\CatalogForm.cs tests\CatalogUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Catalog UI tests build failed.' }
 & .\build\CatalogUiTests.exe (Join-Path $PSScriptRoot ('build\catalog-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Catalog UI tests failed.' }
 
 
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:LauncherArgumentsTests /out:build\LauncherArgumentsTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\LauncherArgumentsTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:LauncherArgumentsTests /out:build\LauncherArgumentsTests.exe @modReferences @modManagerSources tests\LauncherArgumentsTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Launcher argument tests build failed.' }
 & .\build\LauncherArgumentsTests.exe (Join-Path $PSScriptRoot ('build\launcher-args-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Launcher argument tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:LauncherAutoTests /out:build\LauncherAutoTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\LauncherAutoTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:LauncherAutoTests /out:build\LauncherAutoTests.exe @modReferences @modManagerSources tests\LauncherAutoTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Launcher auto-integration fixture build failed.' }
 
 
@@ -56,27 +60,27 @@ if ($LASTEXITCODE -ne 0) { throw 'Launcher auto-integration fixture build failed
 if ($LASTEXITCODE -ne 0) { throw 'Manager tests build failed.' }
 & .\build\CoreTests.exe (Join-Path $PSScriptRoot ('build\manager-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Manager tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:RosterUiTests /out:build\RosterUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\RosterUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:RosterUiTests /out:build\RosterUiTests.exe @modReferences @modManagerSources tests\RosterUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Roster UI tests build failed.' }
 & .\build\RosterUiTests.exe (Join-Path $PSScriptRoot ('build\roster-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Roster UI tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:BuildUiTests /out:build\BuildUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\BuildUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:BuildUiTests /out:build\BuildUiTests.exe @modReferences @modManagerSources tests\BuildUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Build configuration UI tests build failed.' }
 & .\build\BuildUiTests.exe (Join-Path $PSScriptRoot ('build\loadout-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Build configuration UI tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:WardrobeUiTests /out:build\WardrobeUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\WardrobeUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:WardrobeUiTests /out:build\WardrobeUiTests.exe @modReferences @modManagerSources tests\WardrobeUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Wardrobe UI tests build failed.' }
 & .\build\WardrobeUiTests.exe (Join-Path $PSScriptRoot ('build\wardrobe-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Wardrobe UI tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:UidUiTests /out:build\UidUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\UidUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:UidUiTests /out:build\UidUiTests.exe @modReferences @modManagerSources tests\UidUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'UID UI tests build failed.' }
 & .\build\UidUiTests.exe (Join-Path $PSScriptRoot ('build\uid-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'UID UI tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:FirstPersonUiTests /out:build\FirstPersonUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\FirstPersonUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:FirstPersonUiTests /out:build\FirstPersonUiTests.exe @modReferences @modManagerSources tests\FirstPersonUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'First-person UI tests build failed.' }
 & .\build\FirstPersonUiTests.exe (Join-Path $PSScriptRoot ('build\firstperson-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'First-person UI tests failed.' }
-& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:VehicleUiTests /out:build\VehicleUiTests.exe @modReferences manager\Core.cs manager\Program.cs manager\ManagerShell.cs manager\ModUi.cs manager\ModUiForm.cs manager\ModCatalog.cs manager\ModUpdater.cs manager\CatalogForm.cs tests\VehicleUiTests.cs
+& $modCsc /nologo /utf8output /target:exe /platform:x64 /main:VehicleUiTests /out:build\VehicleUiTests.exe @modReferences @modManagerSources tests\VehicleUiTests.cs
 if ($LASTEXITCODE -ne 0) { throw 'Vehicle UI tests build failed.' }
 & .\build\VehicleUiTests.exe (Join-Path $PSScriptRoot ('build\vehicle-ui-tests-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 if ($LASTEXITCODE -ne 0) { throw 'Vehicle UI tests failed.' }

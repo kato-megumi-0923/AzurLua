@@ -1,6 +1,10 @@
-﻿param([string]$Version='0.2.19',[string]$OutputDirectory)
+﻿param([string]$Version,[string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $modProject=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$versionHeader=Get-Content -Raw -LiteralPath (Join-Path $modProject 'native/version.hpp')
+$hostVersion=[regex]::Match($versionHeader,'AZURLUA_HOST_VERSION "([0-9.]+)"').Groups[1].Value
+if(-not $Version){$Version=[regex]::Match($versionHeader,'AZURLUA_BUILD_VERSION "([0-9.]+)"').Groups[1].Value}
+if(-not $Version -or -not $hostVersion){throw 'Missing AzurLua version metadata.'}
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $modProject ('release\GitHub-v'+$Version)}
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 $modArchive=Join-Path $OutputDirectory ('AzurLua-'+$Version+'-win-x64.zip')
@@ -12,7 +16,7 @@ $modStage=Join-Path $modStageParent ('AzurLua-'+$Version)
 $modPayload=Join-Path $modStage 'payload'
 [IO.Directory]::CreateDirectory($modPayload) | Out-Null
 foreach($name in @('Install.cmd','Install.ps1','Uninstall.ps1','HashFileActions.cs','README.md')){Copy-Item -LiteralPath (Join-Path $modProject ('installer\'+$name)) -Destination (Join-Path $modStage $name)}
-$modRuntimeName='AzurLuaHost.0.2.2.dll'
+$modRuntimeName="AzurLuaHost.$hostVersion.dll"
 Copy-Item -LiteralPath (Join-Path $modProject 'dist\AzurLuaHost.dll') -Destination (Join-Path $modPayload $modRuntimeName)
 foreach($name in @('AzurLuaModManager.exe','README.md','VALIDATION.md','LICENSE')){Copy-Item -LiteralPath (Join-Path $modProject ('dist\'+$name)) -Destination (Join-Path $modPayload $name)}
 foreach($name in @('AzurLuaLauncherBridge.exe','AzurLuaLauncherSetup.exe')){Copy-Item -LiteralPath (Join-Path $modProject ('dist\'+$name)) -Destination (Join-Path $modPayload $name)}

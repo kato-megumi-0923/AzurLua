@@ -16,10 +16,16 @@ $refs = @(
     '/r:System.IO.Compression.FileSystem.dll'
 )
 $resources = @(
+    '/resource:manager\legacy-proxies.sha256,azurlua.legacy-proxies.sha256',
     '/win32icon:manager\icons\app.ico',
     '/win32manifest:manager\app.manifest',
     '/resource:manager\icons\app.png,app_icon.png'
 )
+if(Test-Path -LiteralPath 'proxy\build\xinput1_4.dll'){
+    New-Item -ItemType Directory -Path build -Force | Out-Null
+    (Get-FileHash -LiteralPath 'proxy\build\xinput1_4.dll' -Algorithm SHA256).Hash | Set-Content -LiteralPath 'build\proxy.sha256' -Encoding Ascii
+    $resources += '/resource:build\proxy.sha256,azurlua.proxy.sha256'
+}
 & $csc /nologo /utf8output /target:winexe /platform:x64 /optimize+ `
     /out:dist\AzurLuaModManager.exe @refs @resources `
     manager\Core.cs manager\LightThemeUi.cs manager\Program.cs manager\ManagerShell.cs `
