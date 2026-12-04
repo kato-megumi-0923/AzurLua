@@ -3,7 +3,16 @@ $ErrorActionPreference='Stop'
 $modProject=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $versionHeader=Get-Content -Raw -LiteralPath (Join-Path $modProject 'native/version.hpp')
 $hostVersion=[regex]::Match($versionHeader,'AZURLUA_HOST_VERSION "([0-9.]+)"').Groups[1].Value
-if(-not $Version){$Version=[regex]::Match($versionHeader,'AZURLUA_BUILD_VERSION "([0-9.]+)"').Groups[1].Value}
+$buildBatch=[regex]::Match($versionHeader,'AZURLUA_BUILD_BATCH "(r[1-9][0-9]*)"').Groups[1].Value
+$batchFile=Join-Path $modProject 'RELEASE_BATCH'
+if(Test-Path -LiteralPath $batchFile){
+    $batchFileValue=(Get-Content -Raw -LiteralPath $batchFile).Trim()
+    if($buildBatch -and $batchFileValue -and $buildBatch -ne $batchFileValue){throw ('version.hpp AZURLUA_BUILD_BATCH ('+$buildBatch+') does not match RELEASE_BATCH ('+$batchFileValue+').')}
+}
+if(-not $Version){
+    $Version=[regex]::Match($versionHeader,'AZURLUA_BUILD_VERSION "([0-9.]+)"').Groups[1].Value
+    if($buildBatch){$Version=$Version+'-'+$buildBatch}
+}
 if(-not $Version -or -not $hostVersion){throw 'Missing AzurLua version metadata.'}
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $modProject ('release\GitHub-v'+$Version)}
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
