@@ -8,7 +8,6 @@ import zipfile
 
 REPO = Path(r'D:\WindowsDev\AzurLua')
 OUT_DIR = Path(r'E:\蓝色星原工具\奇波管理工具')
-OUT_ZIP = OUT_DIR / 'AzurLua-Portable-0.2.19.zip'
 OUT_MOD_ZIP = OUT_DIR / 'home.inventory.zip'
 DIST_EXE = REPO / 'dist' / 'AzurLuaModManager.exe'
 
@@ -16,6 +15,7 @@ version_header = (REPO / 'native' / 'version.hpp').read_text(encoding='ascii')
 host_version = re.search(r'AZURLUA_HOST_VERSION "([0-9.]+)"', version_header).group(1)
 build_version = re.search(r'AZURLUA_BUILD_VERSION "([0-9.]+)"', version_header).group(1)
 runtime_name = f'AzurLuaHost.{host_version}.dll'
+OUT_ZIP = OUT_DIR / f'AzurLua-Portable-{build_version}.zip'
 
 # 便携包的所有二进制都取自本次 build.ps1 的产物与仓库源码，不再依赖任何已部署目录。
 built_host = REPO / 'dist' / 'AzurLuaHost.dll'
@@ -110,6 +110,11 @@ readme_txt = f"""AzurLua 轻量中文管理器（开箱即用绿色版 v{build_v
 
 # 3. 组装载荷。全部来自仓库与 dist，避免发布旧二进制。
 mod_dir = REPO / 'mods' / 'home.inventory'
+if not mod_dir.is_dir():
+    # 模组源码已迁到独立仓库 AzurLua-Mods
+    mod_dir = Path(r'D:\WindowsDev\AzurLua-Mods\mods\home.inventory')
+if not mod_dir.is_dir():
+    raise SystemExit(f'找不到 home.inventory 模组目录：{mod_dir}')
 files_to_pack = [
     (DIST_EXE, 'AzurLuaModManager.exe'),
     (built_host, runtime_name),
