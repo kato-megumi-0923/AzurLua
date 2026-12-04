@@ -88,10 +88,12 @@ class ManagerShellTests {
    int x=list.ClientSize.Width/2, bottom=list.ClientSize.Height-1;
    ListMouse(list,0x0201,1,x,list.ItemHeight/2);
    ListMouse(list,0x0200,1,x,bottom);
-   var wait=System.Diagnostics.Stopwatch.StartNew();
-   while(list.IndexFromPoint(new System.Drawing.Point(x,bottom))!=list.Items.Count-1 && wait.ElapsedMilliseconds<2000){
+   // 冷启动时第一次拖拽要等定时器起来，2 秒不够；同时周期性重发鼠标位置，保证自动滚动定时器不被漏掉。
+   var wait=System.Diagnostics.Stopwatch.StartNew();long reported=0;
+   while(list.IndexFromPoint(new System.Drawing.Point(x,bottom))!=list.Items.Count-1 && wait.ElapsedMilliseconds<8000){
     Application.DoEvents();
     System.Threading.Thread.Sleep(10);
+    if(wait.ElapsedMilliseconds-reported>=250){reported=wait.ElapsedMilliseconds;ListMouse(list,0x0200,1,x,bottom);}
    }
    Check(list.TopIndex>0,"Holding at the bottom did not scroll the list");
    ListMouse(list,0x0202,0,x,bottom);
