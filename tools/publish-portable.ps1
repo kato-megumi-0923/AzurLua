@@ -107,8 +107,11 @@ try {
             throw 'The uploaded asset does not match the local ZIP.'
         }
     } finally {
-        if (Test-Path -LiteralPath $downloaded) { Remove-Item -LiteralPath $downloaded }
-        Remove-Item -LiteralPath $verification
+        # 清理失败不能影响发布结果：临时目录删不掉只提示，不要让整个发布停在草稿状态。
+        try {
+            if (Test-Path -LiteralPath $downloaded) { Remove-Item -LiteralPath $downloaded -Force }
+            if (Test-Path -LiteralPath $verification) { Remove-Item -LiteralPath $verification -Recurse -Force }
+        } catch { Write-Warning ('Temporary verification folder left behind: ' + $_.Exception.Message) }
     }
 
     Invoke-Checked gh @('release', 'edit', $tag, '--repo', $repo, '--draft=false', '--latest')
