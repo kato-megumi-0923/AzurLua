@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -51,9 +51,15 @@ namespace AzLua {
    }
    return false;
   }
+  internal static string ElevationFailure;
   static bool Elevate(Store source,bool hidden){
    try{Process.Start(new ProcessStartInfo(Path.Combine(source.Root,"AzurLuaModManager.exe"),(hidden?"--tray":"--show")+" --handoff"){UseShellExecute=true,Verb="runas",WorkingDirectory=source.Root});return true;}
-   catch(System.ComponentModel.Win32Exception error){if(error.NativeErrorCode!=1223)throw;return false;}
+   catch(System.ComponentModel.Win32Exception error){
+    // 1223 = 用户取消了 UAC；5 = 当前环境无法触发提权（UAC 关闭 / 受限令牌 / 无交互桌面）。
+    // 两种都按普通权限继续，不能因为拿不到管理员权限就让整个管理器启动失败。
+    ElevationFailure=error.NativeErrorCode==1223?"已取消管理员授权，按普通权限运行。":"无法请求管理员权限（"+error.Message+"），按普通权限运行；写入游戏目录时可能失败。";
+    return false;
+   }catch(Exception error){ElevationFailure="无法请求管理员权限（"+error.Message+"），按普通权限运行。";return false;}
   }
   internal static string Key(string root){using(var hash=SHA256.Create())return "AzurLua.Manager."+BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(root).TrimEnd('\\').ToUpperInvariant()))).Replace("-","").Substring(0,24);}
   internal static void EnsureRunning(string root,bool show){
@@ -62,12 +68,23 @@ namespace AzLua {
    Process.Start(new ProcessStartInfo(exe,show?"--show":"--tray"){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=root});
   }
   internal static void Run(Store store,bool hidden,bool handoff=false){
-   if(!handoff&&FindWindow(null,Key(store.Root))!=IntPtr.Zero){if(!hidden)EnsureRunning(store.Root,true);return;}
-   if(NeedsElevation(store)&&Elevate(store,hidden))return;
+   if(!handoff&&FindWindow(null,Key(store.Root))!=IntPtr.Zero){Diag.Log("Run: existing window, reuse");if(!hidden)EnsureRunning(store.Root,true);return;}
+   // 提权只是"尽量"：Process.Start 成功不代表新实例真的起来了（UAC 未响应、子进程启动即退出
+   // 都会留下"窗口闪一下就没了"的观感）。等不到新实例就继续用当前进程跑，不能让界面凭空消失。
+   Diag.Log("Run: hidden="+hidden+" handoff="+handoff+" needsElevation="+NeedsElevation(store));
+   if(!handoff&&NeedsElevation(store)&&Elevate(store,hidden)){
+    for(int i=0;i<50;i++){
+     Thread.Sleep(100);
+     if(FindWindow(null,Key(store.Root))!=IntPtr.Zero){Diag.Log("Run: elevated instance ready, exit");return;}
+    }
+    Diag.Log("Run: elevated instance never showed up, continue unelevated");
+    ElevationFailure="管理员实例未就绪，已按普通权限继续；写入游戏目录时可能失败。";
+   }
    bool created;using(var gate=new Mutex(true,"Local\\"+Key(store.Root),out created)){
     if(!created&&handoff){try{created=gate.WaitOne(5000);}catch(AbandonedMutexException){created=true;}}
-    if(!created){if(!hidden){for(int i=0;i<20&&FindWindow(null,Key(store.Root))==IntPtr.Zero;i++)Thread.Sleep(100);if(FindWindow(null,Key(store.Root))!=IntPtr.Zero)EnsureRunning(store.Root,true);}return;}
-    try{using(var shell=new ManagerShell(store,hidden))Application.Run(shell);}finally{gate.ReleaseMutex();}
+    if(!created){Diag.Log("Run: mutex held elsewhere, exit");if(!hidden){for(int i=0;i<20&&FindWindow(null,Key(store.Root))==IntPtr.Zero;i++)Thread.Sleep(100);if(FindWindow(null,Key(store.Root))!=IntPtr.Zero)EnsureRunning(store.Root,true);}return;}
+    Diag.Log("Run: entering message loop");
+    try{using(var shell=new ManagerShell(store,hidden))Application.Run(shell);}finally{Diag.Log("Run: message loop ended");gate.ReleaseMutex();}
    }
   }
   internal ManagerShell(Store source,bool hidden){
@@ -75,10 +92,11 @@ namespace AzLua {
    var menu=new ContextMenuStrip();menu.Items.Add("打开管理器",null,(s,e)=>ShowManager());menu.Items.Add("窗口快捷键…",null,(s,e)=>ConfigureHotkey());menu.Items.Add("退出管理器",null,(s,e)=>ExitManager());
    tray=new NotifyIcon{Icon=AppIconBank.GetIcon()??SystemIcons.Application,Text="AzurLua 模组管理器",ContextMenuStrip=menu,Visible=true};tray.DoubleClick+=(s,e)=>ShowManager();
    form.ManagerHotkeyRequested+=(s,e)=>ConfigureHotkey();
-   form.FormClosing+=(s,e)=>{if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;form.Hide();}};
-   form.FormClosed+=(s,e)=>ExitThread();
+   form.FormClosing+=(s,e)=>{Diag.Log("FormClosing reason="+e.CloseReason+" exiting="+exiting);if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;form.Hide();}};
+   form.FormClosed+=(s,e)=>{Diag.Log("FormClosed: ExitThread");ExitThread();};
    privilegeTimer.Tick+=(s,e)=>{if(exiting||elevationDeclined||!NeedsElevation(store))return;TryElevation(true);};privilegeTimer.Start();
    try{SetHotkey(store.Config.ManagerHotkey??new TrialHotkey{key=45},store.Config.ManagerHotkeyEnabled,false);}catch(Exception error){form.SetShellStatus(error.Message);}
+   if(!String.IsNullOrEmpty(ElevationFailure)){form.SetShellStatus(ElevationFailure);ElevationFailure=null;}
    if(!hidden)ShowManager();
   }
   internal bool WindowVisible{get{return form.Visible;}}
@@ -114,6 +132,7 @@ namespace AzLua {
   }
   void ConfigureHotkey(){ShowManager();if(exiting)return;using(var dialog=new ManagerHotkeyForm(new Store(store.Root).Config,(key,enabled)=>SetHotkey(key,enabled)))dialog.ShowDialog(form);}
   internal void ExitManager(){
+   Diag.Log("ExitManager from "+new StackTrace().GetFrame(1).GetMethod().Name);
    try{using(store.LockModChanges()){exiting=true;form.Close();ExitThread();}}
    catch(Exception error){ShowManager();form.SetShellStatus(error.Message);}
   }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -121,6 +121,7 @@ namespace AzLua {
 
             modList.Dock=DockStyle.Fill;
             modList.ModToggled+=(mod,next)=>ToggleMod(mod,next);
+            modList.ModMoved+=(from,to)=>Guard(()=>MoveMod(from,to));
             modList.SelectedIndexChanged+=(s,e)=>ShowDetail();
             modList.DoubleClick+=(s,e)=>{if(CurrentMod()!=null)Guard(Configure);};
             listLayout.Controls.Add(modList,0,1);
@@ -260,7 +261,7 @@ namespace AzLua {
             pinButton.FitWidth(84,22);
         }
 
-        void Guard(Action action){try{action();}catch(Exception e){Report(e.Message);SoftMessageBox.Show(this,e.Message,"AzurLua Mod Manager",SoftMessageKind.Warning);}}
+        void Guard(Action action){try{action();}catch(Exception e){Diag.Log("Guard caught: "+e);Report(e.Message);SoftMessageBox.Show(this,e.Message,"AzurLua Mod Manager",SoftMessageKind.Warning);}}
         void Report(string text){status.Text=text;}
         static void Open(string path){Directory.CreateDirectory(path);Process.Start(new ProcessStartInfo("explorer.exe","\""+path+"\""){UseShellExecute=true});}
         Mod CurrentMod(){var row=modList.SelectedItem as ModRowItem;return row==null?null:row.Mod;}
@@ -270,13 +271,16 @@ namespace AzLua {
             var errors=new List<string>();
             mods=store.Scan(errors);
             Render();
-            Report(errors.Count>0?String.Join("；",errors):mods.Count==0?"尚无模组。点击“导入 ZIP”或“获取模组”添加。":"共发现 "+mods.Count+" 个 Lua 模组。");
+            Report(errors.Count>0?String.Join("；",errors):mods.Count==0?"尚无模组。点击“导入 ZIP”或“获取模组”添加。":"共发现 "+mods.Count+" 个 Lua 模组 · 拖动或 Ctrl+↑/↓ 可调整顺序。");
             UpdateLive();
         }
 
-        void Render(){
+        void Render(string selectedId=null){
+            Diag.Log("Render start items="+modList.Items.Count+" mods="+mods.Count);
             var prev=CurrentMod();
-            string prevId=prev==null?null:prev.Id;
+            string prevId=selectedId??(prev==null?null:prev.Id);
+            modList.CancelDrag();
+            modList.AllowReorder=String.IsNullOrEmpty(search.Text);
             modList.BeginUpdate();
             try{
                 modList.Items.Clear();
@@ -292,7 +296,20 @@ namespace AzLua {
                 }
                 if(modList.SelectedIndex<0&&modList.Items.Count>0)modList.SelectedIndex=0;
             }finally{modList.EndUpdate();}
+            Diag.Log("Render end items="+modList.Items.Count);
             ShowDetail();
+        }
+
+        void MoveMod(int from,int to){
+            if(!modList.AllowReorder||from<0||to<0||from>=mods.Count||to>=mods.Count||from==to)return;
+            var reordered=new List<Mod>(mods);
+            var item=reordered[from];
+            reordered.RemoveAt(from);
+            reordered.Insert(to,item);
+            store.SaveModOrder(reordered.Select(x=>x.Id));
+            mods=reordered;
+            Render(item.Id);
+            Report("已保存模组顺序："+(to+1)+" / "+mods.Count+"。");
         }
 
         void ToggleMod(Mod mod,bool enabled){
@@ -658,6 +675,16 @@ namespace AzLua {
         [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
         [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDPIAware();
         static void EnableHighDpi(){try{if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return;}catch{}try{SetProcessDPIAware();}catch{}}
-        [STAThread]static void Main(string[] args){EnableHighDpi();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);try{ManagerShell.Run(new Store(AppDomain.CurrentDomain.BaseDirectory),args.Contains("--tray"),args.Contains("--handoff"));}catch(Exception e){if(!args.Contains("--tray"))MessageBox.Show(e.ToString(),"AzurLua Mod Manager - Startup Error");}}
+        [STAThread]static void Main(string[] args){
+        EnableHighDpi();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+        Diag.Log("===== start pid="+Process.GetCurrentProcess().Id+" args="+String.Join(" ",args));
+        Application.ThreadException+=(s,e)=>Diag.Log("ThreadException: "+e.Exception);
+        AppDomain.CurrentDomain.UnhandledException+=(s,e)=>Diag.Log("UnhandledException: "+e.ExceptionObject);
+        Application.ApplicationExit+=(s,e)=>Diag.Log("ApplicationExit");
+        AppDomain.CurrentDomain.ProcessExit+=(s,e)=>Diag.Log("ProcessExit");
+        try{ManagerShell.Run(new Store(AppDomain.CurrentDomain.BaseDirectory),args.Contains("--tray"),args.Contains("--handoff"));Diag.Log("Run returned");}
+        catch(Exception e){Diag.Log("Startup error: "+e);if(!args.Contains("--tray"))MessageBox.Show(e.ToString(),"AzurLua Mod Manager - Startup Error");}
+        Diag.Log("===== end");
+    }
     }
 }

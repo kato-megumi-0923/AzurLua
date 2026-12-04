@@ -1,10 +1,103 @@
 using System;using System.Collections.Generic;using System.IO;using System.Linq;using System.Runtime.InteropServices;using System.Windows.Forms;using AzLua;
 class ManagerShellTests {
  [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindow(string className,string caption);
+ [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr window,out WindowRect rect);
+ [DllImport("user32.dll")]static extern bool GetUpdateRect(IntPtr window,out WindowRect rect,bool erase);
+ [DllImport("user32.dll")]static extern IntPtr GetCapture();
+ [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr window);
+ [StructLayout(LayoutKind.Sequential)]
+ struct WindowRect { public int Left,Top,Right,Bottom; }
  static void Check(bool value,string message){if(!value)throw new Exception(message);}
  static void Fails(Action action){try{action();}catch{return;}throw new Exception("Expected hotkey change to fail");}
  static IEnumerable<Control> Descendants(Control parent){
   foreach(Control child in parent.Controls){yield return child;foreach(var nested in Descendants(child))yield return nested;}
+ }
+ static void ListMouse(ModListBox list,int message,int flags,int x,int y){
+  SendMessage(list.Handle,message,new IntPtr(flags),new IntPtr((y << 16) | (x & 0xffff)));
+ }
+ static string ListOrder(ModListBox list){
+  return String.Join(",",list.Items.Cast<ModRowItem>().Select(row=>row.Mod.Id));
+ }
+ static void CheckDragOrder(string root){
+  var store=new Store(root);
+  foreach(string id in new[]{"a","b","c","d"}){
+   string folder=Path.Combine(store.ModsPath,id);
+   Directory.CreateDirectory(folder);
+   File.WriteAllText(Path.Combine(folder,"mod.ini"),"[mod]\napi=azlua1\nid="+id+"\nentry=main.lua\nenabled=false\n");
+   File.WriteAllText(Path.Combine(folder,"main.lua"),"");
+  }
+  using(var form=new MainForm(store)){
+   form.Show();Application.DoEvents();
+   var list=Descendants(form).OfType<ModListBox>().Single();
+   int x=list.ClientSize.Width/2;
+   Func<int,int> center=index=>list.GetItemRectangle(index).Top+list.ItemHeight/2;
+   Check(ListOrder(list)=="a,b,c,d","Drag fixture did not start in order");
+   ListMouse(list,0x0200,0,x,center(1));
+   list.Update();
+   ListMouse(list,0x0200,0,x,center(2));
+   WindowRect dirty;
+   Check(GetUpdateRect(list.Handle,out dirty,false)&&dirty.Top==list.GetItemRectangle(1).Top&&
+    dirty.Bottom==list.GetItemRectangle(2).Bottom,"Hover repainted outside the two affected rows");
+   list.Update();
+   ListMouse(list,0x0201,1,x,center(0));
+   Check(FindWindow(null,DragCardWindow.WindowCaption)==IntPtr.Zero,"Clicking showed a drag preview before movement");
+   ListMouse(list,0x0200,1,x,center(1));
+   IntPtr preview=FindWindow(null,DragCardWindow.WindowCaption);
+   WindowRect first=new WindowRect(),moved=new WindowRect();
+   Check(preview!=IntPtr.Zero&&IsWindowVisible(preview)&&GetWindowRect(preview,out first),"Drag preview did not appear");
+   Check(GetCapture()==list.Handle,"Drag preview stole mouse capture");
+   ListMouse(list,0x0200,1,x+25,center(1)+15);
+   Check(GetWindowRect(preview,out moved)&&moved.Left-first.Left==25&&moved.Top-first.Top==15,
+    "Drag preview did not track horizontal and vertical movement");
+   ListMouse(list,0x0202,0,x,center(2));
+   Application.DoEvents();
+   Check(FindWindow(null,DragCardWindow.WindowCaption)==IntPtr.Zero,"Drop left a drag preview behind");
+   Check(ListOrder(list)=="b,c,a,d","Drag down did not insert at the release position");
+   Check(((ModRowItem)list.SelectedItem).Mod.Id=="a","Drag changed selection away from the moved mod");
+   ListMouse(list,0x0201,1,x,center(2));
+   ListMouse(list,0x0200,1,x,center(1));
+   ListMouse(list,0x0202,0,-1,center(0));
+   Application.DoEvents();
+   Check(ListOrder(list)=="a,b,c,d","Drag up outside the horizontal bounds did not insert");
+   ListMouse(list,0x0201,1,x,center(0));
+   ListMouse(list,0x0200,1,x,center(1));
+   list.Capture=false;
+   Check(FindWindow(null,DragCardWindow.WindowCaption)==IntPtr.Zero,"Capture loss left a drag preview behind");
+   ListMouse(list,0x0202,0,x,center(3));
+   Application.DoEvents();
+   Check(ListOrder(list)=="a,b,c,d","Capture loss committed a canceled drag");
+   ListMouse(list,0x0201,1,x,center(0));
+   ListMouse(list,0x0200,1,x,center(1));
+   ListMouse(list,0x0202,0,x,center(3));
+   Application.DoEvents();
+   Check(ListOrder(list)=="b,c,d,a","Drag did not insert at the end");
+  }
+  using(var reopened=new MainForm(new Store(root))){
+   reopened.Show();Application.DoEvents();
+   var list=Descendants(reopened).OfType<ModListBox>().Single();
+   Check(ListOrder(list)=="b,c,d,a","Dragged order was lost after reopening");
+  }
+  using(var form=new Form{ClientSize=new System.Drawing.Size(300,150)})
+  using(var list=new ModListBox{Dock=DockStyle.Fill}){
+   form.Controls.Add(list);
+   for(int i=0;i<10;i++)list.Items.Add(new ModRowItem{Mod=new Mod{Id="mod"+i,Name="Mod "+i}});
+   form.Show();Application.DoEvents();
+   int from=-1,to=-1;
+   list.ModMoved+=(source,target)=>{from=source;to=target;};
+   int x=list.ClientSize.Width/2, bottom=list.ClientSize.Height-1;
+   ListMouse(list,0x0201,1,x,list.ItemHeight/2);
+   ListMouse(list,0x0200,1,x,bottom);
+   var wait=System.Diagnostics.Stopwatch.StartNew();
+   while(list.IndexFromPoint(new System.Drawing.Point(x,bottom))!=list.Items.Count-1 && wait.ElapsedMilliseconds<2000){
+    Application.DoEvents();
+    System.Threading.Thread.Sleep(10);
+   }
+   Check(list.TopIndex>0,"Holding at the bottom did not scroll the list");
+   ListMouse(list,0x0202,0,x,bottom);
+   Application.DoEvents();
+   Check(from==0&&to==list.Items.Count-1,"Scrolling did not make the last mod a drop target");
+  }
  }
  [STAThread]static int Main(string[] args){try{
   Application.EnableVisualStyles();string root=Path.GetFullPath(args[0]);var store=new Store(root);
@@ -47,7 +140,8 @@ class ManagerShellTests {
    shell.SetHotkey(saved.ManagerHotkey,true);
   }
   using(var reopened=new ManagerShell(new Store(root),true)){Check(reopened.RegisteredHotkey!=0&&!reopened.WindowVisible,"Saved chord failed after reopening");}
-  File.WriteAllText(Path.Combine(root,"proof.txt"),"PASS default Insert; hidden tray startup; global shortcut activation; window reuse; close-to-tray; unchanged binding; conflict preservation; custom chord persistence; disabled shortcut; reopen and cleanup");
+  CheckDragOrder(Path.Combine(root,"drag-order"));
+  File.WriteAllText(Path.Combine(root,"proof.txt"),"PASS default Insert; hidden tray startup; global shortcut activation; window reuse; close-to-tray; unchanged binding; conflict preservation; custom chord persistence; disabled shortcut; reopen and cleanup; row-only hover repaint; floating drag preview; pointer tracking; drag insertion; edge scrolling; capture loss; order persistence");
   Console.WriteLine(File.ReadAllText(Path.Combine(root,"proof.txt")));return 0;
  }catch(Exception error){Directory.CreateDirectory(args[0]);File.WriteAllText(Path.Combine(args[0],"error.txt"),error.ToString());Console.Error.WriteLine(error);return 1;}}
 }

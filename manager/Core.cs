@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -11,11 +11,26 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace AzLua {
+    // 轻量诊断日志：管理器出问题时（尤其"进程自己没了"）留一条可查的线索。
+    public static class Diag {
+        static readonly object gate = new object();
+        public static void Log(string message) {
+            try {
+                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, "manager.log");
+                try { if (new FileInfo(file).Length > 512 * 1024) File.Delete(file); } catch {}
+                lock (gate) File.AppendAllText(file, DateTime.Now.ToString("MM-dd HH:mm:ss.fff") + "  " + message + Environment.NewLine);
+            } catch {}
+        }
+    }
     public class Settings {
         public string Game = "";
         public string Launcher = "";
         public string RuntimeLibrary = "AzurLuaHost.dll";
         public Dictionary<string, bool> Enabled = new Dictionary<string, bool>();
+        // 列表显示顺序（模组 ID）。未列出的模组按 ID 排在后面。
+        public List<string> ModOrder = new List<string>();
         public TrialHotkey ManagerHotkey = new TrialHotkey{key=45};
         public bool ManagerHotkeyEnabled = true;
     }
@@ -199,7 +214,34 @@ namespace AzLua {
                     bool value;if(Config.Enabled.TryGetValue(mod.Id,out value))mod.Enabled=value;
                     result.Add(mod);
                 }catch(Exception e){errors.Add(Path.GetFileName(dir)+"："+e.Message);}
-            }return result;
+            }
+            ApplyModOrder(result);
+            return result;
+        }
+        // 用户拖动过的顺序优先；没记录过的按 ID 排在后面，保证新装模组不会插到中间。
+        void ApplyModOrder(List<Mod> mods) {
+            var order=Config.ModOrder;if(order==null||order.Count==0)return;
+            var rank=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+            for(int i=0;i<order.Count;i++){
+                string id=order[i];if(String.IsNullOrEmpty(id)||rank.ContainsKey(id))continue;
+                rank[id]=i;
+            }
+            if(rank.Count==0)return;
+            mods.Sort((a,b)=>{
+                int left,right;bool hasLeft=rank.TryGetValue(a.Id,out left),hasRight=rank.TryGetValue(b.Id,out right);
+                if(hasLeft&&hasRight)return left.CompareTo(right);
+                if(hasLeft!=hasRight)return hasLeft?-1:1;
+                return StringComparer.OrdinalIgnoreCase.Compare(a.Id,b.Id);
+            });
+        }
+        public void SaveModOrder(IEnumerable<string> ids) {
+            var order=ids.Where(Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            using(LockModChanges()){
+                var previous=Config.ModOrder;
+                Config.ModOrder=order;
+                try{SaveConfigurationOnly();}
+                catch{Config.ModOrder=previous;throw;}
+            }
         }
         public static List<Mod> Order(IEnumerable<Mod> source) {
             var active=source.Where(x=>x.Enabled).ToDictionary(x=>x.Id);var result=new List<Mod>();var marks=new Dictionary<string,int>();
