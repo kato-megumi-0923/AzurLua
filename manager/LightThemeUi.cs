@@ -210,6 +210,8 @@ namespace AzLua {
         internal static readonly Color Divider = Tone(0xefedf0, 0x303033);
         internal static readonly Color HoverBg = Tone(0xf4f3f5, 0x2c2b30);
         internal static readonly Color PressBg = Tone(0xebe9ed, 0x39383d);
+        // 开关轨道关态：比卡片白明显一档，否则浅色主题下只剩一个"洞"。
+        internal static readonly Color TrackOff = Tone(0xd7d3db, 0x4a4950);
         internal static readonly Color FocusMark = Tone(0x797981, 0xb4b4bf);
         internal static readonly Color TextMain = Tone(0x1d1d1f, 0xf5f5f7);
         internal static readonly Color TextSub = Tone(0x505057, 0xcbc9d0);
@@ -462,21 +464,34 @@ namespace AzLua {
             base.OnCheckedChanged(e);
         }
         protected override void OnPaint(PaintEventArgs e) {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // 自绘控件不填满整个客户区时，必须先清背景，否则状态切换会留下上一帧的残影。
+            using (var background = new SolidBrush(BackColor)) g.FillRectangle(background, ClientRectangle);
+
             int w = UiStyle.Pixels(this, 34), h = UiStyle.Pixels(this, 20), inset = UiStyle.Pixels(this, 3);
-            var track = new Rectangle(0, (Height-h)/2, w, h);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = UiStyle.RoundedRect(track, h / 2))
-            using (var fill = new SolidBrush(Enabled ? UiStyle.Mix(UiStyle.PressBg, UiStyle.AccentButton, position) : UiStyle.GraySoft)) {
-                e.Graphics.FillPath(fill, path);
+            var track = new Rectangle(0, (Height - h) / 2, w, h);
+            using (var path = UiStyle.RoundedRect(track, h / 2)) {
+                using (var fill = new SolidBrush(Enabled ? UiStyle.Mix(UiStyle.TrackOff, UiStyle.AccentButton, position) : UiStyle.GraySoft))
+                    g.FillPath(fill, path);
+                // 关态底色接近卡片白，加一圈浅描边才看得出开关的边界。
+                using (var pen = new Pen(Color.FromArgb(Enabled ? 40 : 34, 15, 23, 42), Math.Max(1f, g.DpiX / 96f)))
+                    g.DrawPath(pen, path);
                 if (Focused && ShowFocusCues)
-                    using (var pen = new Pen(UiStyle.FocusMark)) e.Graphics.DrawPath(pen, path);
+                    using (var pen = new Pen(UiStyle.FocusMark)) g.DrawPath(pen, path);
             }
             int knob = h - 2 * inset;
+            int left = track.X + inset + (int)Math.Round((w - h) * position);
+            var knobRect = new Rectangle(left, track.Y + inset, knob, knob);
+            using (var shadow = new SolidBrush(Color.FromArgb(28, 15, 23, 42)))
+                g.FillEllipse(shadow, knobRect.X, knobRect.Y + Math.Max(1, UiStyle.Pixels(this, 1)), knob, knob);
             using (var brush = new SolidBrush(UiStyle.OnAccent))
-                e.Graphics.FillEllipse(brush, track.X + inset + (w - h) * position, track.Y + inset, knob, knob);
+                g.FillEllipse(brush, knobRect);
+            using (var pen = new Pen(Color.FromArgb(20, 15, 23, 42), Math.Max(1f, g.DpiX / 96f)))
+                g.DrawEllipse(pen, knobRect);
             if (!String.IsNullOrEmpty(Text)) {
-                int left = w + UiStyle.Pixels(this, 8);
-                TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(left, 0, Math.Max(0, Width - left), Height),
+                int textLeft = w + UiStyle.Pixels(this, 8);
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft), Height),
                     Enabled ? ForeColor : UiStyle.TextMuted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             }
         }
@@ -622,6 +637,9 @@ namespace AzLua {
         protected override void OnPaint(PaintEventArgs e) {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            // 按下时整体内缩，先清背景，避免边缘残留上一帧的颜色。
+            using (var background = new SolidBrush(Parent != null ? Parent.BackColor : BackColor))
+                e.Graphics.FillRectangle(background, ClientRectangle);
             float press = UiStyle.MotionEnabled ? pressAmount : 0f;
             int x = (int)Math.Round(Width * .02f * press), y = (int)Math.Round(Height * .02f * press);
             var rect = new Rectangle(x, y, Width - 2 * x - 1, Height - 2 * y - 1);
