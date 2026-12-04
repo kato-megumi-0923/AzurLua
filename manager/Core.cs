@@ -311,14 +311,46 @@ namespace AzLua {
                 return false;
             }
         }
-        internal static bool IsAzurLuaBootstrap(string path) {
-            NoLinks(path);
+        // 配置里的运行时库名可能是旧版本号（默认值 AzurLuaHost.dll），而管理器目录里实际是
+        // AzurLuaHost.0.2.2.dll 这种带版本号的文件。找不到时自动在根目录挑一个版本最高的顶上，并写回配置。
+        internal string RuntimePath() {
+            try {
+                string configured=Local(Root,Config.RuntimeLibrary??"");
+                if(File.Exists(configured))return configured;
+            }catch{}
+            string best=null;
+            try {
+                foreach(string file in Directory.GetFiles(Root,"AzurLuaHost*.dll")){
+                    string name=Path.GetFileName(file);
+                    if(!Regex.IsMatch(name,@"^AzurLuaHost(?:\.[0-9]+)*\.dll$",RegexOptions.IgnoreCase))continue;
+                    if(best==null||NewerHost(name,best))best=name;
+                }
+            }catch{}
+            if(best==null)return null;
+            Config.RuntimeLibrary=best;
+            try{SaveConfigurationOnly();}catch{}
+            try{return Local(Root,best);}catch{return null;}
+        }
+        static bool NewerHost(string a,string b) {
+            Func<string,int[]> parts=name=>Regex.Matches(Path.GetFileNameWithoutExtension(name),@"\d+").Cast<Match>().Select(m=>Int32.Parse(m.Value)).ToArray();
+            int[] left=parts(a),right=parts(b);
+            for(int i=0;i<Math.Max(left.Length,right.Length);i++){
+                int x=i<left.Length?left[i]:0,y=i<right.Length?right[i]:0;
+                if(x!=y)return x>y;
+            }
+            return false;
+        }
+        internal static bool IsAzurLuaBootstrap(string path) {NoLinks(path);
             return Regex.IsMatch(Path.GetFileName(LoaderSetting(path,"Library")),@"^AzurLuaHost(?:\.[0-9]+)*\.dll$",RegexOptions.IgnoreCase);
         }
         internal void WriteBootstrap(string ini,bool repair) {
-            string game=Path.GetFullPath(Config.Game),runtime=Local(Root,Config.RuntimeLibrary);
-            if(!File.Exists(game)||!File.Exists(runtime)||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))
-                throw new Exception("请确认游戏 EXE 和 Lua 运行时文件完整。");
+            string game=String.IsNullOrWhiteSpace(Config.Game)?null:Path.GetFullPath(Config.Game),runtime=RuntimePath();
+            if(game==null||!File.Exists(game))
+                throw new Exception("请先在「设置」里选择游戏启动 EXE（AzurPromilia_Game\\AzurPromilia.exe）。");
+            if(runtime==null)
+                throw new Exception("管理器目录缺少 Lua 运行时 DLL（AzurLuaHost*.dll），请重新解压完整包。");
+            if(!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))
+                throw new Exception("管理器目录缺少 runtime\\bootstrap.lua，请重新解压完整包。");
             if(GameRunning())throw new Exception("请先退出游戏，再修改 AzurLua 引导配置。");
             string backup=null;
             int delay=0;
@@ -337,8 +369,8 @@ namespace AzLua {
         internal string Check(bool repairBootstrap) {
             var errors=new List<string>();var mods=Scan(errors);if(errors.Count>0)throw new Exception(String.Join(Environment.NewLine,errors));Order(mods);
             if(!File.Exists(Config.Game)||!String.Equals(Path.GetExtension(Config.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new Exception("请选择游戏启动 EXE。");
-            string runtime=Local(Root,Config.RuntimeLibrary);
-            if(!File.Exists(runtime)||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))throw new Exception("Lua 运行时不完整。");
+            string runtime=RuntimePath();
+            if(runtime==null||!File.Exists(runtime)||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))throw new Exception("Lua 运行时不完整。");
             string proxy=Path.Combine(Path.GetDirectoryName(Config.Game),"xinput1_4.dll");if(!File.Exists(proxy))throw new Exception("XInput 启动入口不存在。");
             string ini=Path.Combine(Path.GetDirectoryName(Config.Game),"azurlua-bootstrap.ini");
             string explicitIni=Environment.GetEnvironmentVariable("APMI_XINPUT_CONFIG");
