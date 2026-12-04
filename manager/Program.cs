@@ -11,13 +11,26 @@ namespace AzLua {
         public event EventHandler ManagerHotkeyRequested;
         internal void SetShellStatus(string text){Report(text);}
         internal bool PinTopMost{get;private set;}
+        bool showingInBackground;
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr window,int command);
+        protected override bool ShowWithoutActivation{get{return showingInBackground;}}
+        internal void ShowInBackground(FormWindowState state){
+            showingInBackground=true;
+            try{
+                if(state==FormWindowState.Maximized)WindowState=state;
+                Show();
+                if(state==FormWindowState.Minimized)ShowWindow(Handle,7); // SW_SHOWMINNOACTIVE
+            }
+            finally{showingInBackground=false;}
+        }
 
         readonly ModListBox modList=new ModListBox();
-        readonly PictureBox brandIcon=new PictureBox();
+        readonly BrandMark brandIcon=new BrandMark();
         readonly TextBox search=new TextBox(),detailDesc=new TextBox(),detailMeta=new TextBox();
-        readonly Label status=new Label(),session=new Label(),detailTitle=new Label(),detailSub=new Label();
+        readonly Label status=new StatusLine(),session=new Label(),detailTitle=new Label(),detailSub=new Label();
         readonly PillBadge modeBadge=new PillBadge(),detailBadge=new PillBadge();
-        SoftButton modeToggle,pinButton,cfgBtn,reloadBtn,dirBtn,delBtn;
+        SoftButton modeToggle,repairButton,pinButton,cfgBtn,reloadBtn,dirBtn,delBtn;
         readonly Timer timer=new Timer();
         List<Mod> mods=new List<Mod>();
         readonly HashSet<string> reloads=new HashSet<string>();
@@ -25,17 +38,17 @@ namespace AzLua {
         public MainForm(Store value) {
             store=value;
             Text="AzurLua Mod Manager · 0.2.19";
-            Size=new Size(UiStyle.S(1020),UiStyle.S(670));
-            MinimumSize=new Size(UiStyle.S(900),UiStyle.S(590));
+            Size=new Size(UiStyle.S(1060),UiStyle.S(690));
+            MinimumSize=new Size(UiStyle.S(916),UiStyle.S(590));
             StartPosition=FormStartPosition.CenterScreen;
             BackColor=UiStyle.CanvasBg;
             ForeColor=UiStyle.TextMain;
-            Font=new Font("Microsoft YaHei UI",9.5f);
+            Font=new Font(UiStyle.FontFamily,9.5f);
             AutoScaleMode=AutoScaleMode.None;
 
-            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(UiStyle.S(20),UiStyle.S(16),UiStyle.S(20),UiStyle.S(12)),ColumnCount=1,RowCount=4,BackColor=UiStyle.CanvasBg};
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(56)));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(104)));
+            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(UiStyle.S(28),UiStyle.S(16),UiStyle.S(28),UiStyle.S(12)),ColumnCount=1,RowCount=4,BackColor=UiStyle.CanvasBg};
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(54)));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(91)));
             root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(24)));
             Controls.Add(root);
@@ -45,10 +58,10 @@ namespace AzLua {
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));
             var brand=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=new Padding(0),BackColor=UiStyle.CanvasBg};
-            brandIcon.Size=new Size(UiStyle.S(44),UiStyle.S(44));brandIcon.SizeMode=PictureBoxSizeMode.Zoom;brandIcon.Margin=new Padding(0,UiStyle.S(2),UiStyle.S(10),0);brandIcon.BackColor=UiStyle.CanvasBg;
+            brandIcon.Size=new Size(UiStyle.S(34),UiStyle.S(34));brandIcon.Margin=new Padding(0,UiStyle.S(4),UiStyle.S(10),0);
             brand.Controls.Add(brandIcon);
-            brand.Controls.Add(new Label{Text="AzurLua",Font=new Font("Microsoft YaHei UI",16f,FontStyle.Bold),ForeColor=UiStyle.TextMain,AutoSize=true,Margin=new Padding(0,UiStyle.S(8),UiStyle.S(8),0)});
-            brand.Controls.Add(new Label{Text="Mod Manager · 0.2.19",Font=new Font("Microsoft YaHei UI",9f),ForeColor=UiStyle.TextMuted,AutoSize=true,Margin=new Padding(0,UiStyle.S(17),0,0)});
+            brand.Controls.Add(new Label{Text="AzurLua",Font=new Font(UiStyle.FontFamily,16f,FontStyle.Bold),ForeColor=UiStyle.TextMain,AutoSize=true,Margin=new Padding(0,UiStyle.S(6),UiStyle.S(10),0)});
+            brand.Controls.Add(new Label{Text="0.2.19",Font=new Font(UiStyle.FontFamily,8.5f),ForeColor=UiStyle.TextMuted,AutoSize=true,Margin=new Padding(0,UiStyle.S(14),0,0)});
             header.Controls.Add(brand,0,0);
 
             var topActions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,UiStyle.S(8),0,0),BackColor=UiStyle.CanvasBg};
@@ -62,53 +75,59 @@ namespace AzLua {
             header.Controls.Add(topActions,1,0);
             root.Controls.Add(header,0,0);
 
-            // 2. 核心状态与模式切换白卡
-            var heroCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0,UiStyle.S(4),0,UiStyle.S(12)),Padding=new Padding(UiStyle.S(18),UiStyle.S(10),UiStyle.S(18),UiStyle.S(10))};
-            var heroGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),BackColor=UiStyle.CardBg};
-            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,58));
-            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,42));
+            // 2. 运行状态与启动操作
+            var runtimeSurface=UiStyle.Mix(UiStyle.Sidebar,UiStyle.AccentSoft,.37f);
+            var heroCard=new CardPanel{Dock=DockStyle.Fill,FillColor=runtimeSurface,StrokeColor=Color.Empty,Margin=new Padding(0,UiStyle.S(2),0,UiStyle.S(12)),Padding=new Padding(UiStyle.S(16),UiStyle.S(8),UiStyle.S(16),UiStyle.S(8))};
+            var heroGrid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0),BackColor=runtimeSurface};
+            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
 
-            var heroLeft=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=new Padding(0),BackColor=UiStyle.CardBg};
-            heroLeft.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(34)));
+            var heroLeft=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Margin=new Padding(0),BackColor=runtimeSurface};
+            heroLeft.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(31)));
             heroLeft.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             modeBadge.Margin=new Padding(0,UiStyle.S(2),0,0);
             heroLeft.Controls.Add(modeBadge,0,0);
-            session.Dock=DockStyle.Fill;session.Margin=new Padding(UiStyle.S(4),UiStyle.S(2),0,0);session.ForeColor=UiStyle.TextMuted;session.Font=new Font("Microsoft YaHei UI",8.8f);session.TextAlign=ContentAlignment.MiddleLeft;session.AutoEllipsis=true;session.BackColor=UiStyle.CardBg;
+            session.Dock=DockStyle.Fill;session.Margin=new Padding(UiStyle.S(4),0,0,0);session.ForeColor=UiStyle.TextMuted;session.Font=new Font(UiStyle.FontFamily,8.8f);session.TextAlign=ContentAlignment.MiddleLeft;session.AutoEllipsis=true;session.BackColor=runtimeSurface;
             heroLeft.Controls.Add(session,0,1);
             heroGrid.Controls.Add(heroLeft,0,0);
 
-            var heroRight=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,UiStyle.S(14),0,0),BackColor=UiStyle.CardBg};
+            var heroRight=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,UiStyle.S(10),0,0),BackColor=runtimeSurface};
             var launchBtn=MakeSoftBtn("打开启动器",LaunchGame,true);
             launchBtn.FitWidth(104,26);
             launchBtn.Margin=new Padding(0);
             modeToggle=MakeSoftBtn("切为注入模式",ToggleInjectionMode,false);
             modeToggle.Margin=new Padding(0,0,UiStyle.S(10),0);
-            modeToggle.Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold);
+            modeToggle.Font=new Font(UiStyle.FontFamily,9.5f,FontStyle.Bold);
+            repairButton=MakeSoftBtn("修复注入",RepairInjection,false);
+            repairButton.Margin=new Padding(0,0,UiStyle.S(8),0);
+            repairButton.FitWidth(80,20);
             heroRight.Controls.Add(launchBtn);
             heroRight.Controls.Add(modeToggle);
+            heroRight.Controls.Add(repairButton);
             heroGrid.Controls.Add(heroRight,1,0);
             heroCard.Controls.Add(heroGrid);
             root.Controls.Add(heroCard,0,1);
 
             // 3. 主体双栏区域（左列表 + 右详情）
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0,0,0,UiStyle.S(8)),BackColor=UiStyle.CanvasBg};
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,61));
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,39));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,59));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,41));
 
             // 3.1 左侧模组列表卡片
-            var listCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0,0,UiStyle.S(12),0),Padding=new Padding(UiStyle.S(14),UiStyle.S(12),UiStyle.S(14),UiStyle.S(12))};
-            var listLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=UiStyle.CardBg};
-            listLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(46)));
+            var listCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0,0,UiStyle.S(14),0),Padding=new Padding(UiStyle.S(16),UiStyle.S(12),UiStyle.S(16),UiStyle.S(12))};
+            var listLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Margin=new Padding(0),BackColor=UiStyle.CardBg};
+            listLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(36)));
+            listLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(47)));
             listLayout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            listLayout.Controls.Add(new Label{Text="模组",Font=new Font(UiStyle.FontFamily,15f,FontStyle.Bold),
+                ForeColor=UiStyle.TextMain,Dock=DockStyle.Fill,Margin=new Padding(0)},0,0);
 
             var listBar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=UiStyle.CardBg};
             listBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             listBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            var searchWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.S(8),FillColor=UiStyle.CanvasBg,StrokeColor=UiStyle.Border,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(10),UiStyle.S(6),UiStyle.S(10),UiStyle.S(6)),Margin=new Padding(0,UiStyle.S(2),UiStyle.S(10),UiStyle.S(8))};
-            search.Dock=DockStyle.Fill;search.BorderStyle=BorderStyle.None;search.BackColor=UiStyle.CanvasBg;search.ForeColor=UiStyle.TextMain;search.Font=new Font("Microsoft YaHei UI",9.5f);
+            var searchWrap=new SearchField(search,"搜索模组"){Dock=DockStyle.Fill,BackColor=UiStyle.CardBg,Margin=new Padding(0,0,UiStyle.S(10),UiStyle.S(8))};
             search.TextChanged+=(s,e)=>Render();
-            searchWrap.Controls.Add(search);
             listBar.Controls.Add(searchWrap,0,0);
 
             var listBtns=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,AutoSize=true,Margin=new Padding(0,UiStyle.S(2),0,0),BackColor=UiStyle.CardBg};
@@ -117,19 +136,19 @@ namespace AzLua {
             var bRefresh=MakeSoftBtn("刷新",RefreshMods,false);bRefresh.Height=UiStyle.S(34);bRefresh.FitWidth(56,16);bRefresh.Margin=new Padding(0);
             listBtns.Controls.Add(bCatalog);listBtns.Controls.Add(bImport);listBtns.Controls.Add(bRefresh);
             listBar.Controls.Add(listBtns,1,0);
-            listLayout.Controls.Add(listBar,0,0);
+            listLayout.Controls.Add(listBar,0,1);
 
             modList.Dock=DockStyle.Fill;
             modList.ModToggled+=(mod,next)=>ToggleMod(mod,next);
             modList.ModMoved+=(from,to)=>Guard(()=>MoveMod(from,to));
             modList.SelectedIndexChanged+=(s,e)=>ShowDetail();
             modList.DoubleClick+=(s,e)=>{if(CurrentMod()!=null)Guard(Configure);};
-            listLayout.Controls.Add(modList,0,1);
+            listLayout.Controls.Add(modList,0,2);
             listCard.Controls.Add(listLayout);
             body.Controls.Add(listCard,0,0);
 
             // 3.2 右侧详情与操作卡片
-            var detailCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0),Padding=new Padding(UiStyle.S(18),UiStyle.S(16),UiStyle.S(18),UiStyle.S(16))};
+            var detailCard=new CardPanel{Dock=DockStyle.Fill,Margin=new Padding(0),Padding=new Padding(UiStyle.S(16),UiStyle.S(16),UiStyle.S(16),UiStyle.S(12))};
             var detailLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,BackColor=UiStyle.CardBg};
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(32)));
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(32)));
@@ -137,29 +156,34 @@ namespace AzLua {
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Percent,58));
             detailLayout.RowStyles.Add(new RowStyle(SizeType.Absolute,UiStyle.S(46)));
 
-            detailTitle.Dock=DockStyle.Fill;detailTitle.Font=new Font("Microsoft YaHei UI",12.5f,FontStyle.Bold);detailTitle.ForeColor=UiStyle.TextMain;detailTitle.AutoEllipsis=true;detailTitle.BackColor=UiStyle.CardBg;
+            detailTitle.Dock=DockStyle.Fill;detailTitle.Font=new Font(UiStyle.FontFamily,14f,FontStyle.Bold);detailTitle.ForeColor=UiStyle.TextMain;detailTitle.AutoEllipsis=true;detailTitle.BackColor=UiStyle.CardBg;
             detailLayout.Controls.Add(detailTitle,0,0);
 
             var subBar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiStyle.CardBg,Margin=new Padding(0,UiStyle.S(2),0,0)};
             detailBadge.Height=UiStyle.S(24);detailBadge.Margin=new Padding(0,0,UiStyle.S(8),0);
-            detailSub.AutoSize=true;detailSub.ForeColor=UiStyle.TextMuted;detailSub.Font=new Font("Microsoft YaHei UI",8.5f);detailSub.Margin=new Padding(0,UiStyle.S(4),0,0);detailSub.BackColor=UiStyle.CardBg;
+            detailSub.AutoSize=true;detailSub.ForeColor=UiStyle.TextMuted;detailSub.Font=new Font(UiStyle.FontFamily,8.5f);detailSub.Margin=new Padding(0,UiStyle.S(4),0,0);detailSub.BackColor=UiStyle.CardBg;
             subBar.Controls.Add(detailBadge);subBar.Controls.Add(detailSub);
             detailLayout.Controls.Add(subBar,0,1);
 
-            detailDesc.Dock=DockStyle.Fill;detailDesc.Multiline=true;detailDesc.ReadOnly=true;detailDesc.WordWrap=true;detailDesc.BorderStyle=BorderStyle.None;detailDesc.BackColor=UiStyle.CardBg;detailDesc.ForeColor=UiStyle.TextSub;detailDesc.ScrollBars=ScrollBars.Vertical;detailDesc.Margin=new Padding(0,UiStyle.S(10),0,UiStyle.S(8));detailDesc.Font=new Font("Microsoft YaHei UI",9.5f);
-            detailLayout.Controls.Add(detailDesc,0,2);
+            detailDesc.Dock=DockStyle.Fill;detailDesc.Multiline=true;detailDesc.ReadOnly=true;detailDesc.WordWrap=true;detailDesc.BorderStyle=BorderStyle.None;detailDesc.BackColor=UiStyle.CardBg;detailDesc.ForeColor=UiStyle.TextSub;detailDesc.ScrollBars=ScrollBars.Vertical;detailDesc.Margin=new Padding(0,UiStyle.S(10),0,UiStyle.S(8));detailDesc.Font=new Font(UiStyle.FontFamily,9.5f);
+            UiStyle.ThemeScrollbars(detailDesc);detailLayout.Controls.Add(detailDesc,0,2);
+            detailDesc.TextChanged+=(s,e)=>FitReaderScrollBar(detailDesc);
+            detailDesc.SizeChanged+=(s,e)=>FitReaderScrollBar(detailDesc);
 
-            var metaWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.S(8),FillColor=UiStyle.CanvasBg,StrokeColor=UiStyle.Divider,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(12),UiStyle.S(10),UiStyle.S(8),UiStyle.S(10)),Margin=new Padding(0,0,0,UiStyle.S(10))};
-            detailMeta.Dock=DockStyle.Fill;detailMeta.Multiline=true;detailMeta.ReadOnly=true;detailMeta.WordWrap=true;detailMeta.ScrollBars=ScrollBars.Vertical;detailMeta.BorderStyle=BorderStyle.None;detailMeta.BackColor=UiStyle.CanvasBg;detailMeta.ForeColor=UiStyle.TextMuted;detailMeta.Font=new Font("Microsoft YaHei UI",8.5f);
+            var metaWrap=new CardPanel{Dock=DockStyle.Fill,Radius=UiStyle.RowRadius,FillColor=UiStyle.Sidebar,StrokeColor=Color.Empty,BackColor=UiStyle.CardBg,Padding=new Padding(UiStyle.S(12),UiStyle.S(10),UiStyle.S(8),UiStyle.S(10)),Margin=new Padding(0,0,0,UiStyle.S(10))};
+            detailMeta.Dock=DockStyle.Fill;detailMeta.Multiline=true;detailMeta.ReadOnly=true;detailMeta.WordWrap=true;detailMeta.ScrollBars=ScrollBars.Vertical;detailMeta.BorderStyle=BorderStyle.None;detailMeta.BackColor=UiStyle.Sidebar;detailMeta.ForeColor=UiStyle.TextMuted;detailMeta.Font=new Font(UiStyle.FontFamily,8.5f);
+            UiStyle.ThemeScrollbars(detailMeta);
+            detailMeta.TextChanged+=(s,e)=>FitReaderScrollBar(detailMeta);
+            detailMeta.SizeChanged+=(s,e)=>FitReaderScrollBar(detailMeta);
             detailMeta.DoubleClick+=(s,e)=>{if(!String.IsNullOrWhiteSpace(detailMeta.Text))SoftMessageBox.Show(this,detailMeta.Text,detailTitle.Text+" · 运行回执");};
             metaWrap.Controls.Add(detailMeta);
             detailLayout.Controls.Add(metaWrap,0,3);
 
             var detailActions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiStyle.CardBg,Padding=new Padding(0,UiStyle.S(4),0,0)};
-            cfgBtn=MakeSoftBtn("模组配置",Configure,true);cfgBtn.FitWidth(94,24);cfgBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
-            reloadBtn=MakeSoftBtn("重载",Reload,false);reloadBtn.FitWidth(68,20);reloadBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
-            dirBtn=MakeSoftBtn("模组目录",()=>Open(store.ModsPath),false);dirBtn.FitWidth(84,20);dirBtn.Margin=new Padding(0,0,UiStyle.S(8),0);
-            delBtn=MakeSoftBtn("删除",DeleteCurrentMod,false);delBtn.ApplyPalette(UiStyle.RedSoft,Color.FromArgb(254,202,202),UiStyle.RedText,true,Color.FromArgb(252,165,165));delBtn.FitWidth(68,20);delBtn.Margin=new Padding(0);
+            cfgBtn=MakeSoftBtn("模组配置",Configure,true);cfgBtn.FitWidth(82,20);cfgBtn.Margin=new Padding(0,0,UiStyle.S(6),0);
+            reloadBtn=MakeSoftBtn("重载",Reload,false);reloadBtn.FitWidth(55,18);reloadBtn.Margin=new Padding(0,0,UiStyle.S(6),0);
+            dirBtn=MakeSoftBtn("模组目录",()=>Open(store.ModsPath),false);dirBtn.FitWidth(76,16);dirBtn.Margin=new Padding(0,0,UiStyle.S(6),0);
+            delBtn=MakeSoftBtn("删除",DeleteCurrentMod,false);delBtn.ApplyPalette(Color.Transparent,UiStyle.RedSoft,UiStyle.RedText,false,Color.Empty);delBtn.FitWidth(53,18);delBtn.Margin=new Padding(0);
             detailActions.Controls.Add(cfgBtn);detailActions.Controls.Add(reloadBtn);detailActions.Controls.Add(dirBtn);detailActions.Controls.Add(delBtn);
             detailLayout.Controls.Add(detailActions,0,4);
 
@@ -168,7 +192,7 @@ namespace AzLua {
             root.Controls.Add(body,0,2);
 
             // 4. 底部极简反馈栏
-            status.Dock=DockStyle.Fill;status.ForeColor=UiStyle.TextMuted;status.Font=new Font("Microsoft YaHei UI",8.5f);status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;status.BackColor=UiStyle.CanvasBg;
+            status.Dock=DockStyle.Fill;status.ForeColor=UiStyle.TextMuted;status.Font=new Font(UiStyle.FontFamily,8.5f);status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;status.BackColor=UiStyle.CanvasBg;
             root.Controls.Add(status,0,3);
 
             EnsureProxyStash();ApplyAppIcon();UpdateInjectionModeUi();UpdatePinUi();
@@ -179,10 +203,18 @@ namespace AzLua {
 
         SoftButton MakeSoftBtn(string title,Action action,bool primary){
             var b=new SoftButton{Text=title,Height=UiStyle.S(34)};
-            if(primary)b.ApplyPalette(UiStyle.Accent,UiStyle.AccentHover,Color.White,false,Color.Empty);
-            else b.ApplyPalette(Color.White,UiStyle.HoverBg,UiStyle.TextMain,true,UiStyle.Border);
+            if(primary)b.UsePrimary();
+            else b.UseSecondary();
             b.Click+=(s,e)=>Guard(action);
             return b;
+        }
+
+        static void FitReaderScrollBar(TextBox reader){
+            if(reader.Width<=0||reader.Height<=0)return;
+            var available=new Size(Math.Max(1,reader.Width-6),int.MaxValue);
+            var measured=TextRenderer.MeasureText(reader.Text,reader.Font,available,
+                TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix);
+            reader.ScrollBars=measured.Height>reader.Height-4?ScrollBars.Vertical:ScrollBars.None;
         }
 
         void LaunchGame(){
@@ -227,8 +259,6 @@ namespace AzLua {
         void ApplyAppIcon(){
             var ic=AppIconBank.GetIcon();
             if(ic!=null)Icon=ic;
-            var bmp=AppIconBank.GetBitmap();
-            if(bmp!=null)brandIcon.Image=bmp;
         }
 
         void OpenSettings(){
@@ -255,9 +285,9 @@ namespace AzLua {
         void UpdatePinUi(){
             if(pinButton==null)return;
             pinButton.Text=PinTopMost?"★ 已置顶":"窗口置顶";
-            pinButton.Font=new Font("Microsoft YaHei UI",9.5f,PinTopMost?FontStyle.Bold:FontStyle.Regular);
-            if(PinTopMost)pinButton.ApplyPalette(UiStyle.Accent,UiStyle.AccentHover,Color.White,false,Color.Empty);
-            else pinButton.ApplyPalette(Color.White,UiStyle.HoverBg,UiStyle.TextMain,true,UiStyle.Border);
+            pinButton.Font=new Font(UiStyle.FontFamily,9.5f,PinTopMost?FontStyle.Bold:FontStyle.Regular);
+            if(PinTopMost)pinButton.UsePrimary();
+            else pinButton.UseSecondary();
             pinButton.FitWidth(84,22);
         }
 
@@ -280,6 +310,7 @@ namespace AzLua {
             var prev=CurrentMod();
             string prevId=selectedId??(prev==null?null:prev.Id);
             modList.CancelDrag();
+            modList.ResetRowHover();
             modList.AllowReorder=String.IsNullOrEmpty(search.Text);
             modList.BeginUpdate();
             try{
@@ -357,6 +388,7 @@ namespace AzLua {
             if(modeToggle==null)return;
             string dir=GetGameDir();
             if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir)){
+                repairButton.Enabled=false;
                 modeBadge.SetPill("● 未配置游戏目录",UiStyle.GraySoft,UiStyle.TextMuted);
                 modeToggle.Text="配置游戏路径";modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.Border,UiStyle.TextMuted,false,Color.Empty);modeToggle.FitWidth(116,24);
                 return;
@@ -364,22 +396,30 @@ namespace AzLua {
             bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
             bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
             bool running=store.GameRunning();
+            repairButton.Enabled=(hasDll||hasIni)&&!running;
             if(!hasDll&&!hasIni){
                 modeBadge.SetPill("● 纯净模式 · 游戏目录无代理",UiStyle.GreenSoft,UiStyle.GreenText);
                 modeToggle.Text=running?"切为注入模式（运行中）":"切为注入模式";
                 if(running)modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.GraySoft,UiStyle.TextMuted,true,UiStyle.Border);
-                else modeToggle.ApplyPalette(UiStyle.AmberSoft,Color.FromArgb(253,230,138),UiStyle.AmberText,false,Color.Empty);
+                else modeToggle.ApplyPalette(UiStyle.AmberSoft,UiStyle.Mix(UiStyle.AmberSoft,UiStyle.AmberText,.16f),UiStyle.AmberText,false,Color.Empty);
             }else if(hasDll&&hasIni){
                 modeBadge.SetPill("● 注入模式 · 已放入游戏目录",UiStyle.AmberSoft,UiStyle.AmberText);
                 modeToggle.Text=running?"切为纯净模式（运行中）":"切为纯净模式";
                 if(running)modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.GraySoft,UiStyle.TextMuted,true,UiStyle.Border);
-                else modeToggle.ApplyPalette(UiStyle.GreenSoft,Color.FromArgb(187,247,208),UiStyle.GreenText,false,Color.Empty);
+                else modeToggle.ApplyPalette(UiStyle.GreenSoft,UiStyle.Mix(UiStyle.GreenSoft,UiStyle.GreenText,.16f),UiStyle.GreenText,false,Color.Empty);
             }else{
                 modeBadge.SetPill("● 代理文件不完整",UiStyle.RedSoft,UiStyle.RedText);
                 modeToggle.Text="清理恢复纯净";
-                modeToggle.ApplyPalette(UiStyle.RedSoft,Color.FromArgb(254,202,202),UiStyle.RedText,false,Color.Empty);
+                modeToggle.ApplyPalette(UiStyle.RedSoft,UiStyle.Mix(UiStyle.RedSoft,UiStyle.RedText,.18f),UiStyle.RedText,false,Color.Empty);
             }
             modeToggle.FitWidth(118,26);
+        }
+
+        void RepairInjection(){
+            string result=store.RepairInjection();
+            UpdateInjectionModeUi();
+            Report(result.Split(new[]{Environment.NewLine},StringSplitOptions.None)[0]);
+            SoftMessageBox.Show(this,result,"修复注入",SoftMessageKind.Success);
         }
 
         void ToggleInjectionMode(){
@@ -399,7 +439,13 @@ namespace AzLua {
                 UpdateInjectionModeUi();
                 Report("已切换为注入模式：代理与引导配置已自动写入游戏目录，下次启动游戏生效。");
             }else{
-                if(hasDll&&!Store.IsKnownProxy(dllPath))throw new Exception("无法确认现有 xinput1_4.dll 属于 AzurLua，已保留原文件。");
+                if(hasDll&&!Store.IsKnownProxy(dllPath)){
+                    if(!hasIni||!Store.IsAzurLuaBootstrap(iniPath))
+                        throw new Exception("无法确认现有 xinput1_4.dll 属于 AzurLua，已保留原文件。");
+                    const string message="现有代理未通过校验。修复会把原 DLL 备份到游戏目录，再使用经过校验的备用代理。";
+                    if(SoftMessageBox.Confirm(this,message,"修复 AzurLua 注入","修复注入",false))RepairInjection();
+                    return;
+                }
                 if(hasIni&&!Store.IsAzurLuaBootstrap(iniPath))throw new Exception("无法确认现有引导配置属于 AzurLua，已保留原文件。");
                 EnsureProxyStash();
                 if(hasDll&&!Store.IsKnownProxy(Path.Combine(ProxyStashDir(),"xinput1_4.dll")))throw new Exception("未能备份 AzurLua 代理，已保留原文件。");
@@ -498,21 +544,21 @@ namespace AzLua {
             FormClosed+=(s,e)=>{wait.Stop();wait.Dispose();};wait.Start();Report("正在等待停止回执，再重新读取脚本。");
         }
         void Configure(){ConfigureMod(Selected());}
-        public void ConfigureMod(Mod mod){var declared=ModUi.Load(mod);if(declared!=null){using(var dialog=new ModUiForm(store,mod,declared))dialog.ShowDialog(this);return;}if(mod.Id=="vehicle.local"){using(var vehicle=new VehicleForm(store,mod))vehicle.ShowDialog(this);return;}if(mod.Id=="camera.firstperson"){using(var camera=new FirstPersonForm(store,mod))camera.ShowDialog(this);return;}if(mod.Id=="uid.display"){using(var uid=new UidForm(store,mod))uid.ShowDialog(this);return;}if(mod.Id=="trial.party"){using(var trial=new TrialForm(store,mod))trial.ShowDialog(this);return;}if(mod.Id=="wardrobe.local"){using(var wardrobe=new WardrobeForm(store,mod))wardrobe.ShowDialog(this);return;}using(var dialog=new Form{Text=mod.Name+" · 配置",Size=new Size(660,460),StartPosition=FormStartPosition.CenterParent,Font=Font}){
+        public void ConfigureMod(Mod mod){var declared=ModUi.Load(mod);if(declared!=null){using(var dialog=new ModUiForm(store,mod,declared))dialog.ShowDialog(this);return;}if(mod.Id=="vehicle.local"){using(var vehicle=new VehicleForm(store,mod))vehicle.ShowDialog(this);return;}if(mod.Id=="camera.firstperson"){using(var camera=new FirstPersonForm(store,mod))camera.ShowDialog(this);return;}if(mod.Id=="uid.display"){using(var uid=new UidForm(store,mod))uid.ShowDialog(this);return;}if(mod.Id=="trial.party"){using(var trial=new TrialForm(store,mod))trial.ShowDialog(this);return;}if(mod.Id=="wardrobe.local"){using(var wardrobe=new WardrobeForm(store,mod))wardrobe.ShowDialog(this);return;}using(var dialog=new ThemedDialog{Text=mod.Name+" · 配置",Size=new Size(660,460),StartPosition=FormStartPosition.CenterParent,Font=Font}){
             var grid=new DataGridView{Dock=DockStyle.Fill,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,AllowUserToAddRows=true};grid.Columns.Add("key","配置键");grid.Columns.Add("value","值");foreach(var p in store.ReadOptions(mod))grid.Rows.Add(p.Key,p.Value);
-            var save=new Button{Text="保存配置",Dock=DockStyle.Bottom,Height=40};save.Click+=(s,e)=>Guard(()=>{var values=new Dictionary<string,string>();foreach(DataGridViewRow row in grid.Rows){if(row.IsNewRow)continue;string key=Convert.ToString(row.Cells[0].Value).Trim();if(key.Length==0)continue;values.Add(key,Convert.ToString(row.Cells[1].Value));}store.SaveOptions(mod,values);dialog.DialogResult=DialogResult.OK;dialog.Close();Report("配置已保存；模块在下次配置检查时读取。");});dialog.Controls.Add(grid);dialog.Controls.Add(save);dialog.ShowDialog(this);
+            var save=new Button{Text="保存配置",Dock=DockStyle.Bottom,Height=40};save.Click+=(s,e)=>Guard(()=>{var values=new Dictionary<string,string>();foreach(DataGridViewRow row in grid.Rows){if(row.IsNewRow)continue;string key=Convert.ToString(row.Cells[0].Value).Trim();if(key.Length==0)continue;values.Add(key,Convert.ToString(row.Cells[1].Value));}store.SaveOptions(mod,values);dialog.DialogResult=DialogResult.OK;dialog.Close();Report("配置已保存；模块在下次配置检查时读取。");});dialog.PrimaryAction=save;dialog.Controls.Add(grid);dialog.Controls.Add(save);dialog.ShowDialog(this);
         }}
     }
-    public class FirstPersonForm : Form {
+    public class FirstPersonForm : ThemedDialog {
         readonly Store store;readonly Mod mod;readonly NumericUpDown fov=new NumericUpDown(),height=new NumericUpDown(),forward=new NumericUpDown();readonly CheckBox stable=new CheckBox();readonly TextBox shortcut=new TextBox();readonly Label state=new Label();readonly Timer timer=new Timer();TrialHotkey binding;
         public FirstPersonForm(Store value,Mod item){
-            store=value;mod=item;Text="第一人称视角";Size=new Size(680,430);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
+            store=value;mod=item;Text="第一人称视角";Size=new Size(680,430);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
             var options=store.ReadFirstPerson(mod);binding=store.ReadHotkey(mod,118);var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=2,RowCount=7};root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,125));root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));for(int i=0;i<5;i++)root.RowStyles.Add(new RowStyle(SizeType.Absolute,43));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));Controls.Add(root);
             SetupNumber(fov,50,110,1,0,options.fov);SetupNumber(height,-.30m,.50m,.01m,2,options.height_offset);SetupNumber(forward,-.20m,.30m,.01m,2,options.forward_offset);
             Add(root,0,"视野角度（度）",fov);Add(root,1,"眼位高度偏移（米）",height);Add(root,2,"机位前移（米）",forward);
             stable.Text="稳定头部机位（减轻动画晃动）";stable.Checked=options.stable_head;stable.Dock=DockStyle.Fill;Add(root,3,"机位跟随",stable);
             var keys=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};shortcut.ReadOnly=true;shortcut.ShortcutsEnabled=false;shortcut.Width=245;shortcut.Text=binding.ToString();shortcut.PreviewKeyDown+=(s,e)=>e.IsInputKey=true;shortcut.KeyDown+=(s,e)=>{e.Handled=true;e.SuppressKeyPress=true;CaptureBinding(e.KeyData);};keys.Controls.Add(shortcut);var reset=new Button{Text="恢复 F7",AutoSize=true};reset.Click+=(s,e)=>{binding=new TrialHotkey{key=118};shortcut.Text=binding.ToString();};keys.Controls.Add(reset);Add(root,4,"切换快捷键",keys);
-            state.Dock=DockStyle.Fill;root.Controls.Add(state,0,5);root.SetColumnSpan(state,2);var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};var save=new Button{Text="保存配置",AutoSize=true};var apply=new Button{Text="进入第一人称",AutoSize=true};var restore=new Button{Text="还原第三人称",AutoSize=true};actions.Controls.Add(save);actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,6);root.SetColumnSpan(actions,2);save.Click+=(s,e)=>Send(null);apply.Click+=(s,e)=>Send("apply");restore.Click+=(s,e)=>Send("restore");timer.Interval=700;timer.Tick+=(s,e)=>RefreshState();timer.Start();FormClosed+=(s,e)=>timer.Dispose();RefreshState();
+            state.Dock=DockStyle.Fill;root.Controls.Add(state,0,5);root.SetColumnSpan(state,2);var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};var save=new Button{Text="保存配置",AutoSize=true};var apply=new Button{Text="进入第一人称",AutoSize=true};var restore=new Button{Text="还原第三人称",AutoSize=true};actions.Controls.Add(save);PrimaryAction=apply;actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,6);root.SetColumnSpan(actions,2);save.Click+=(s,e)=>Send(null);apply.Click+=(s,e)=>Send("apply");restore.Click+=(s,e)=>Send("restore");timer.Interval=700;timer.Tick+=(s,e)=>RefreshState();timer.Start();FormClosed+=(s,e)=>timer.Dispose();RefreshState();
         }
         static void Add(TableLayoutPanel root,int row,string title,Control control){root.Controls.Add(new Label{Text=title,AutoSize=true,Margin=new Padding(0,6,0,0)},0,row);root.Controls.Add(control,1,row);}
         static void SetupNumber(NumericUpDown box,decimal min,decimal max,decimal increment,int decimals,double value){box.Minimum=min;box.Maximum=max;box.DecimalPlaces=decimals;box.Increment=increment;box.Value=(decimal)Math.Max((double)min,Math.Min((double)max,value));box.Width=190;}
@@ -520,11 +566,11 @@ namespace AzLua {
         void RefreshState(){try{var live=store.LiveStatus();var current=live==null||live.mods==null?null:live.mods.FirstOrDefault(x=>x.id==mod.Id);state.Text=(current==null?"请进入大世界并启用第一人称模组。":current.message)+Environment.NewLine+"隐藏头部与头发，保留身体；菜单、拍照及演出期间暂停。保存配置不会自动切换视角。";}catch(Exception error){state.Text=error.Message;}}
         void Send(string action){try{store.SaveFirstPerson(mod,new FirstPersonOptions{fov=(double)fov.Value,height_offset=(double)height.Value,forward_offset=(double)forward.Value,stable_head=stable.Checked},binding,action);state.Text=action==null?"配置已保存；"+binding+" 切换视角。":"操作已提交，等待游戏回执。";}catch(Exception error){MessageBox.Show(this,error.Message,"第一人称视角");}}
     }
-    public class TrialBuildForm : Form {
+    public class TrialBuildForm : ThemedDialog {
         readonly ComboBox rank=new ComboBox(),grade=new ComboBox(),mode=new ComboBox();readonly ComboBox[] gear=Enumerable.Range(0,5).Select(i=>new ComboBox()).ToArray(),quality=Enumerable.Range(0,5).Select(i=>new ComboBox()).ToArray();readonly NumericUpDown[] levels=Enumerable.Range(0,5).Select(i=>new NumericUpDown()).ToArray();
         readonly TeamChoice initial;public TeamChoice Result;
         public TrialBuildForm(Store store,int heroId,TeamChoice value){
-            initial=value;Text="临阶、定弦与装备";Size=new Size(900,500);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
+            initial=value;Text="临阶、定弦与装备";Size=new Size(900,500);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
             var catalog=store.ReadBuildCatalog();var hero=(catalog.heroes??new HeroBuild[0]).FirstOrDefault(x=>x.id==heroId);
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=1,RowCount=5};root.RowStyles.Add(new RowStyle(SizeType.Absolute,45));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));root.RowStyles.Add(new RowStyle(SizeType.Absolute,225));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));Controls.Add(root);
             var progression=new FlowLayoutPanel{Dock=DockStyle.Fill};progression.Controls.Add(new Label{Text="临阶度",AutoSize=true,Margin=new Padding(0,6,8,0)});rank.Width=170;grade.Width=290;rank.DropDownStyle=grade.DropDownStyle=mode.DropDownStyle=ComboBoxStyle.DropDownList;progression.Controls.Add(rank);progression.Controls.Add(new Label{Text="定弦",AutoSize=true,Margin=new Padding(20,6,8,0)});progression.Controls.Add(grade);root.Controls.Add(progression,0,0);
@@ -538,17 +584,17 @@ namespace AzLua {
                 foreach(EquipmentEntry e in gear[i].Items)if(e.config_id==selected.config_id&&e.owned_guid==selected.owned_guid)gear[i].SelectedItem=e;if(gear[i].SelectedIndex<0)gear[i].SelectedIndex=0;gear[i].SelectedIndexChanged+=(sender,e)=>UpdateEquipment(index,true);grid.Controls.Add(new Label{Text="槽 "+(i+1),AutoSize=true},0,i+1);grid.Controls.Add(gear[i],1,i+1);grid.Controls.Add(levels[i],2,i+1);grid.Controls.Add(quality[i],3,i+1);UpdateEquipment(i,false);
             }
             root.Controls.Add(grid,0,2);root.Controls.Add(new Label{Dock=DockStyle.Fill,Text="背包装备沿用现有属性；试用装备可选等级和品质，使用本地主属性与套装效果。\r\n配置随整队应用，使用同一快捷键还原。"},0,3);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};var ok=new Button{Text="确定",AutoSize=true};var cancel=new Button{Text="取消",AutoSize=true,DialogResult=DialogResult.Cancel};actions.Controls.Add(ok);actions.Controls.Add(cancel);root.Controls.Add(actions,0,4);CancelButton=cancel;ok.Click+=(sender,e)=>Accept();mode.SelectedIndexChanged+=(sender,e)=>{for(int i=0;i<5;i++)UpdateEquipment(i,false);};for(int i=0;i<5;i++)UpdateEquipment(i,false);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};var ok=new Button{Text="确定",AutoSize=true};var cancel=new Button{Text="取消",AutoSize=true,DialogResult=DialogResult.Cancel};actions.Controls.Add(ok);actions.Controls.Add(cancel);root.Controls.Add(actions,0,4);PrimaryAction=ok;CancelButton=cancel;ok.Click+=(sender,e)=>Accept();mode.SelectedIndexChanged+=(sender,e)=>{for(int i=0;i<5;i++)UpdateEquipment(i,false);};for(int i=0;i<5;i++)UpdateEquipment(i,false);
         }
         void UpdateEquipment(int i,bool changed){var e=gear[i].SelectedItem as EquipmentEntry;bool enabled=mode.SelectedIndex==2;gear[i].Enabled=enabled;bool trial=enabled&&e!=null&&e.config_id>0&&e.owned_guid==0;levels[i].Enabled=quality[i].Enabled=trial;int cap=e==null?0:Math.Max(0,e.max_level);if(levels[i].Value>cap)levels[i].Value=cap;levels[i].Maximum=cap;if(e!=null&&e.owned_guid>0){levels[i].Value=Math.Min(cap,e.level);quality[i].SelectedIndex=Math.Max(0,Math.Min(4,e.quality-1));}else if(changed&&e!=null&&e.config_id>0){levels[i].Value=cap;quality[i].SelectedIndex=4;}}
         void Accept(){if(rank.SelectedItem==null||grade.SelectedItem==null)return;Result=new TeamChoice{slot=initial.slot,rank=((BuildStep)rank.SelectedItem).value,grade=((BuildStep)grade.SelectedItem).value,gear_mode=mode.SelectedIndex==2?"custom":mode.SelectedIndex==1?"none":"inherit"};for(int i=0;i<5;i++){var e=(EquipmentEntry)gear[i].SelectedItem;Result.equipment[i]=new EquipmentChoice{config_id=e.config_id,owned_guid=e.owned_guid,level=(int)levels[i].Value,quality=quality[i].SelectedIndex+1};}DialogResult=DialogResult.OK;Close();}
     }
-    public class TrialForm : Form {
+    public class TrialForm : ThemedDialog {
         readonly Store store;readonly Mod mod;readonly ComboBox[] heroes={new ComboBox(),new ComboBox(),new ComboBox()};readonly NumericUpDown[] levels={new NumericUpDown(),new NumericUpDown(),new NumericUpDown()};readonly Label[] positions={new Label(),new Label(),new Label()},receipts={new Label(),new Label(),new Label()};readonly bool[] available=new bool[3];readonly int[] preferred=new int[3];
         readonly Label state=new Label();readonly Button apply=new Button(),restore=new Button();readonly Timer clock=new Timer();readonly TextBox keyBox=new TextBox();TrialHotkey binding;string signature;
         readonly TeamChoice[] builds=new TeamChoice[3];readonly Button[] buildButtons=Enumerable.Range(0,3).Select(i=>new Button()).ToArray();
         public TrialForm(Store value,Mod item){
-            store=value;mod=item;Text="三人试用编队";Size=new Size(1080,470);MinimumSize=new Size(980,450);StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
+            store=value;mod=item;Text="三人试用编队";Size=new Size(1080,470);MinimumSize=new Size(980,450);StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
             var options=store.ReadOptions(mod);var roster=store.ReadRoster();bool schema=GetInt(options,"team_schema",0)==2;int legacySlot=GetInt(options,"slot",-1);if(legacySlot<0)legacySlot=roster.current_slot;
             binding=store.ReadTrialHotkey(mod);
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=5};root.RowStyles.Add(new RowStyle(SizeType.Absolute,42));root.RowStyles.Add(new RowStyle(SizeType.Absolute,180));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));Controls.Add(root);
@@ -565,7 +611,7 @@ namespace AzLua {
             root.Controls.Add(grid,0,1);
             var shortcut=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};shortcut.Controls.Add(new Label{Text="应用／还原快捷键",AutoSize=true,Margin=new Padding(0,6,8,0)});keyBox.ReadOnly=true;keyBox.ShortcutsEnabled=false;keyBox.Width=250;keyBox.Text=binding.ToString();keyBox.PreviewKeyDown+=(sender,e)=>e.IsInputKey=true;keyBox.KeyDown+=(sender,e)=>{e.Handled=true;e.SuppressKeyPress=true;CaptureHotkey(e.KeyData);};shortcut.Controls.Add(keyBox);var reset=new Button{Text="恢复 F8",AutoSize=true};reset.Click+=(sender,e)=>{binding=new TrialHotkey();keyBox.Text=binding.ToString();};shortcut.Controls.Add(reset);root.Controls.Add(shortcut,0,2);
             state.Dock=DockStyle.Fill;state.AutoEllipsis=true;root.Controls.Add(state,0,3);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};var save=new Button{Text="保存配置",AutoSize=true};apply.Text="应用整队";restore.Text="还原全部队员";apply.AutoSize=restore.AutoSize=true;actions.Controls.Add(save);actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,4);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};var save=new Button{Text="保存配置",AutoSize=true};apply.Text="应用整队";restore.Text="还原全部队员";apply.AutoSize=restore.AutoSize=true;actions.Controls.Add(save);PrimaryAction=apply;actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,4);
             save.Click+=(sender,e)=>Send(null);apply.Click+=(sender,e)=>Send("apply");restore.Click+=(sender,e)=>Send("restore");clock.Interval=700;clock.Tick+=(sender,e)=>RefreshState();clock.Start();FormClosed+=(sender,e)=>clock.Dispose();RefreshState();
         }
         static int GetInt(Dictionary<string,string> values,string name,int fallback){int value;return values.ContainsKey(name)&&Int32.TryParse(values[name],out value)?value:fallback;}
@@ -598,16 +644,16 @@ namespace AzLua {
             state.Text=action==null?"配置已保存；"+binding+" 应用或还原当前配置。":"操作已提交，等待游戏回执。";
         }catch(Exception error){MessageBox.Show(this,error.Message,"三人试用编队");}}
     }
-    public class VehicleForm : Form {
+    public class VehicleForm : ThemedDialog {
         readonly Store store;readonly Mod mod;readonly ComboBox vehicles=new ComboBox();readonly Label state=new Label();readonly Button ride=new Button(),leave=new Button();readonly Timer clock=new Timer();
         string signature="";int preferred=500927;
         public VehicleForm(Store owner,Mod item){
-            store=owner;mod=item;Text="载具 · 本地试用";Size=new Size(680,340);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
+            store=owner;mod=item;Text="载具 · 本地试用";Size=new Size(680,340);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
             var options=store.ReadOptions(mod);int saved;if(options.ContainsKey("vehicle_id")&&Int32.TryParse(options["vehicle_id"],out saved)&&saved>0)preferred=saved;
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=2,RowCount=4};root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,90));root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));root.RowStyles.Add(new RowStyle(SizeType.Absolute,48));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));Controls.Add(root);
             vehicles.DropDownStyle=ComboBoxStyle.DropDownList;vehicles.Dock=DockStyle.Fill;root.Controls.Add(new Label{Text="载具",AutoSize=true},0,0);root.Controls.Add(vehicles,1,0);
             var help=new Label{Text="本地试用，使用游戏原有移动与飞行控制。\nT 下车；也可点击下方按钮恢复角色操控。",Dock=DockStyle.Fill,AutoSize=false};root.Controls.Add(help,0,1);root.SetColumnSpan(help,2);state.Dock=DockStyle.Fill;state.AutoEllipsis=true;root.Controls.Add(state,0,2);root.SetColumnSpan(state,2);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};ride.Text="骑乘选中载具";leave.Text="下车／还原";ride.AutoSize=leave.AutoSize=true;actions.Controls.Add(ride);actions.Controls.Add(leave);root.Controls.Add(actions,0,3);root.SetColumnSpan(actions,2);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};ride.Text="骑乘选中载具";leave.Text="下车／还原";ride.AutoSize=leave.AutoSize=true;PrimaryAction=ride;actions.Controls.Add(ride);actions.Controls.Add(leave);root.Controls.Add(actions,0,3);root.SetColumnSpan(actions,2);
             ride.Click+=(s,e)=>Send("ride");leave.Click+=(s,e)=>Send("leave");vehicles.SelectedIndexChanged+=(s,e)=>RefreshState();clock.Interval=700;clock.Tick+=(s,e)=>RefreshState();clock.Start();FormClosed+=(s,e)=>clock.Dispose();RefreshState();
         }
         void RefreshState(){try{
@@ -619,17 +665,17 @@ namespace AzLua {
         }catch(Exception error){state.Text="等待载具目录："+error.Message;ride.Enabled=false;}}
         void Send(string action){try{var row=vehicles.SelectedItem as VehicleEntry;store.VehicleCommand(mod,action,row==null?0:row.id);if(action=="ride")preferred=row.id;state.Text="操作已提交，等待游戏回执。";}catch(Exception error){MessageBox.Show(this,error.Message,"载具试用");}}
     }
-    public class WardrobeForm : Form {
+    public class WardrobeForm : ThemedDialog {
         readonly Store store;readonly Mod mod;
         readonly ComboBox heroes=new ComboBox(),skins=new ComboBox();readonly Label state=new Label();readonly Button apply=new Button(),restore=new Button();readonly Timer clock=new Timer();
         SkinEntry[] catalog=new SkinEntry[0];string signature="";int preferredHero,preferredSkin;
         public WardrobeForm(Store value,Mod item){
-            store=value;mod=item;Text="皮肤装扮 · 本地替换";Size=new Size(660,330);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
+            store=value;mod=item;Text="皮肤装扮 · 本地替换";Size=new Size(660,330);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
             var options=store.ReadOptions(mod);preferredHero=options.ContainsKey("hero_id")?Convert.ToInt32(options["hero_id"]):101010;preferredSkin=options.ContainsKey("clothing_id")?Convert.ToInt32(options["clothing_id"]):1010101;
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=2,RowCount=4};root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));Controls.Add(root);
             heroes.DropDownStyle=skins.DropDownStyle=ComboBoxStyle.DropDownList;heroes.Dock=skins.Dock=DockStyle.Fill;root.Controls.Add(new Label{Text="角色",AutoSize=true},0,0);root.Controls.Add(heroes,1,0);root.Controls.Add(new Label{Text="皮肤装扮",AutoSize=true},0,1);root.Controls.Add(skins,1,1);
             state.Dock=DockStyle.Fill;state.AutoEllipsis=true;root.Controls.Add(state,0,2);root.SetColumnSpan(state,2);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};apply.Text="应用装扮";restore.Text="全部还原";apply.AutoSize=restore.AutoSize=true;actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,3);root.SetColumnSpan(actions,2);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};apply.Text="应用装扮";restore.Text="全部还原";apply.AutoSize=restore.AutoSize=true;PrimaryAction=apply;actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,3);root.SetColumnSpan(actions,2);
             heroes.SelectedIndexChanged+=(s,e)=>RefreshSkins();apply.Click+=(s,e)=>Send("apply");restore.Click+=(s,e)=>Send("restore");clock.Interval=700;clock.Tick+=(s,e)=>RefreshState();clock.Start();FormClosed+=(s,e)=>clock.Dispose();RefreshState();
         }
         void RefreshSkins(){
@@ -651,11 +697,11 @@ namespace AzLua {
         }
         void Send(string action){try{var skin=skins.SelectedItem as SkinEntry;if(skin==null&&action=="apply")throw new Exception("请选择装扮。");store.WardrobeCommand(mod,action,skin==null?0:skin.hero_id,skin==null?0:skin.id);state.Text="操作已提交，等待角色模型回执。";}catch(Exception e){MessageBox.Show(this,e.Message,"皮肤装扮");}}
     }
-    public class UidForm : Form {
+    public class UidForm : ThemedDialog {
         readonly Store store;readonly Mod mod;readonly ComboBox mode=new ComboBox();readonly TextBox value=new TextBox(),nameValue=new TextBox();readonly CheckBox rename=new CheckBox();readonly Label preview=new Label(),state=new Label();readonly Timer clock=new Timer();
         static readonly string[] modes={"original","hide","custom"};
         public UidForm(Store owner,Mod item){
-            store=owner;mod=item;Text="UID 与玩家名称";Size=new Size(620,500);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font("Microsoft YaHei UI",10);
+            store=owner;mod=item;Text="UID 与玩家名称";Size=new Size(620,500);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
             var options=store.ReadOptions(mod);string current=options.ContainsKey("mode")?options["mode"]:"hide";
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=2,RowCount=8};root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,120));root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));foreach(int height in new[]{40,40,36,40,58,52})root.RowStyles.Add(new RowStyle(SizeType.Absolute,height));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));Controls.Add(root);
             mode.DropDownStyle=ComboBoxStyle.DropDownList;mode.Items.AddRange(new object[]{"原始显示","隐藏 UID","自定义 UID"});mode.Dock=DockStyle.Fill;mode.SelectedIndex=Math.Max(0,Array.IndexOf(modes,current));value.Dock=DockStyle.Fill;value.MaxLength=20;value.Text=options.ContainsKey("custom_uid")?options["custom_uid"]:"123456789";
@@ -663,7 +709,7 @@ namespace AzLua {
             rename.Text="自定义玩家名称";rename.AutoSize=true;rename.Checked=options.ContainsKey("name_enabled")&&options["name_enabled"]=="true";root.Controls.Add(rename,0,2);root.SetColumnSpan(rename,2);nameValue.Dock=DockStyle.Fill;nameValue.MaxLength=32;nameValue.Text=options.ContainsKey("custom_name")?options["custom_name"]:"Player";root.Controls.Add(new Label{Text="显示名称",AutoSize=true},0,3);root.Controls.Add(nameValue,1,3);
             preview.Dock=DockStyle.Fill;root.Controls.Add(preview,0,4);root.SetColumnSpan(preview,2);
             var help=new Label{Text="仅修改本机界面显示，真实账号 UID、名称及复制功能仍由游戏提供。\r\n支持个人信息与拍照预览；先勾选此模组，停用可还原。",Dock=DockStyle.Fill};root.Controls.Add(help,0,5);root.SetColumnSpan(help,2);state.Dock=DockStyle.Fill;root.Controls.Add(state,0,6);root.SetColumnSpan(state,2);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};var apply=new Button{Text="应用",AutoSize=true};var restore=new Button{Text="全部恢复原始显示",AutoSize=true};actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,7);root.SetColumnSpan(actions,2);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};var apply=new Button{Text="应用",AutoSize=true};var restore=new Button{Text="全部恢复原始显示",AutoSize=true};PrimaryAction=apply;actions.Controls.Add(apply);actions.Controls.Add(restore);root.Controls.Add(actions,0,7);root.SetColumnSpan(actions,2);
             mode.SelectedIndexChanged+=(s,e)=>Preview();value.TextChanged+=(s,e)=>Preview();rename.CheckedChanged+=(s,e)=>Preview();nameValue.TextChanged+=(s,e)=>Preview();apply.Click+=(s,e)=>TrySave();restore.Click+=(s,e)=>{mode.SelectedIndex=0;rename.Checked=false;TrySave();};clock.Interval=700;clock.Tick+=(s,e)=>RefreshState();clock.Start();FormClosed+=(s,e)=>clock.Dispose();Preview();RefreshState();
         }
         void Preview(){value.Enabled=mode.SelectedIndex==2;nameValue.Enabled=rename.Checked;preview.Text=(mode.SelectedIndex==2?"预览：UID:"+value.Text:mode.SelectedIndex==1?"预览：隐藏 UID 文字":"预览：游戏原始 UID")+Environment.NewLine+(rename.Checked?"玩家名称："+nameValue.Text:"玩家名称：使用原始名称");}
@@ -682,7 +728,7 @@ namespace AzLua {
         AppDomain.CurrentDomain.UnhandledException+=(s,e)=>Diag.Log("UnhandledException: "+e.ExceptionObject);
         Application.ApplicationExit+=(s,e)=>Diag.Log("ApplicationExit");
         AppDomain.CurrentDomain.ProcessExit+=(s,e)=>Diag.Log("ProcessExit");
-        try{ManagerShell.Run(new Store(AppDomain.CurrentDomain.BaseDirectory),args.Contains("--tray"),args.Contains("--handoff"));Diag.Log("Run returned");}
+        try{ManagerShell.Run(new Store(AppDomain.CurrentDomain.BaseDirectory),ManagerShell.PresentationFromArguments(args),args.Contains("--handoff"));Diag.Log("Run returned");}
         catch(Exception e){Diag.Log("Startup error: "+e);if(!args.Contains("--tray"))MessageBox.Show(e.ToString(),"AzurLua Mod Manager - Startup Error");}
         Diag.Log("===== end");
     }

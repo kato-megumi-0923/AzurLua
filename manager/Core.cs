@@ -408,6 +408,73 @@ namespace AzLua {
             WritePrivateProfileString(null,null,null,ini);
         }
         public string Check() { return Check(false); }
+        internal string RepairInjection() {
+            using(LockModChanges()){
+                string game=(Config.Game??"").Trim();
+                if(!File.Exists(game)||!String.Equals(Path.GetExtension(game),".exe",StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("请先在「设置」里选择游戏启动 EXE。");
+                if(GameRunning())throw new Exception("请先退出游戏，再修复 AzurLua 注入。");
+                if(!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("APMI_XINPUT_CONFIG")))
+                    throw new Exception("当前使用 APMI_XINPUT_CONFIG 指定的引导配置，请先检查该配置。");
+
+                game=Path.GetFullPath(game);
+                string dir=Path.GetDirectoryName(game);
+                string proxy=Path.Combine(dir,"xinput1_4.dll"),ini=Path.Combine(dir,"azurlua-bootstrap.ini");
+                bool hasProxy=File.Exists(proxy),hasIni=File.Exists(ini);
+                if(!hasProxy&&!hasIni)throw new Exception("当前处于纯净模式。如需启用 AzurLua，请点击「切为注入模式」。");
+                if(hasIni&&!IsAzurLuaBootstrap(ini))
+                    throw new Exception("无法确认现有引导配置属于 AzurLua，已保留原文件。");
+                if(hasIni&&LoaderSetting(ini,"Enabled")=="0")
+                    throw new Exception("AzurLua 引导已关闭，请先确认是否需要重新开启注入模式。");
+
+                bool needsProxy=!hasProxy||!IsKnownProxy(proxy);
+                if(needsProxy&&!hasIni)
+                    throw new Exception("缺少可确认的 AzurLua 引导配置，已保留现有 DLL。");
+                string runtime=RuntimePath();
+                if(runtime==null||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))
+                    throw new Exception("管理器目录缺少 Lua 运行时或引导脚本，请重新解压完整包。");
+                bool needsBootstrap=!BootstrapMatches(ini,game,runtime);
+                if(!needsProxy&&!needsBootstrap)return "AzurLua 注入与引导配置正常。";
+
+                string staged=null,backup=null;
+                bool replaced=false;
+                try{
+                    if(needsProxy){
+                        string stash=Local(Root,Path.Combine("proxy_stash","xinput1_4.dll"));
+                        if(!IsKnownProxy(stash))
+                            throw new Exception("缺少通过校验的备用 AzurLua 代理，请先解压完整绿色包。");
+                        staged=proxy+".azurlua-"+Guid.NewGuid().ToString("N")+".tmp";
+                        File.Copy(stash,staged,false);
+                        if(!IsKnownProxy(staged))throw new Exception("备用代理校验失败，已保留原文件。");
+                        if(GameRunning())throw new Exception("请先退出游戏，再修复 AzurLua 注入。");
+                        if(hasProxy){
+                            backup=proxy+".azurlua-"+Guid.NewGuid().ToString("N")+".bak";
+                            File.Replace(staged,proxy,backup);
+                        }else File.Move(staged,proxy);
+                        replaced=true;
+                    }
+                    if(needsBootstrap)WriteBootstrap(ini,true);
+                }catch{
+                    if(replaced){
+                        if(backup==null)File.Delete(proxy);
+                        else File.Replace(backup,proxy,null);
+                    }
+                    throw;
+                }finally{
+                    if(staged!=null&&File.Exists(staged))File.Delete(staged);
+                }
+                if(backup!=null)return "已修复 AzurLua 注入，原 DLL 已备份："+Environment.NewLine+backup;
+                if(needsProxy)return needsBootstrap?"已恢复 AzurLua 代理和引导配置。":"已从备用文件恢复 AzurLua 代理。";
+                return "已将 AzurLua 引导绑定到当前管理器。";
+            }
+        }
+
+        static bool BootstrapMatches(string ini,string game,string runtime) {
+            return File.Exists(ini)&&LoaderSetting(ini,"Enabled")=="1"
+                &&String.Equals(LoaderSetting(ini,"Game"),game,StringComparison.OrdinalIgnoreCase)
+                &&String.Equals(LoaderSetting(ini,"Library"),runtime,StringComparison.OrdinalIgnoreCase);
+        }
+
         internal string Check(bool repairBootstrap) {
             var errors=new List<string>();var mods=Scan(errors);if(errors.Count>0)throw new Exception(String.Join(Environment.NewLine,errors));Order(mods);
             if(!File.Exists(Config.Game)||!String.Equals(Path.GetExtension(Config.Game),".exe",StringComparison.OrdinalIgnoreCase))throw new Exception("请选择游戏启动 EXE。");
@@ -418,9 +485,7 @@ namespace AzLua {
             string explicitIni=Environment.GetEnvironmentVariable("APMI_XINPUT_CONFIG");
             string activeIni=String.IsNullOrEmpty(explicitIni)?ini:explicitIni;
             string result="自检通过："+mods.Count(x=>x.Enabled)+" 个 Lua 模组已启用。";
-            if(File.Exists(activeIni)&&LoaderSetting(activeIni,"Enabled")=="1"
-                &&String.Equals(LoaderSetting(activeIni,"Game"),Path.GetFullPath(Config.Game),StringComparison.OrdinalIgnoreCase)
-                &&String.Equals(LoaderSetting(activeIni,"Library"),runtime,StringComparison.OrdinalIgnoreCase))return result;
+            if(BootstrapMatches(activeIni,Path.GetFullPath(Config.Game),runtime))return result;
             if(!String.IsNullOrEmpty(explicitIni))throw new Exception("APMI_XINPUT_CONFIG 指定的引导配置与当前安装不匹配："+explicitIni);
             if(!repairBootstrap)throw new Exception("XInput 尚未指向此游戏及 Lua 运行时，请运行安装脚本。");
             if(!IsKnownProxy(proxy))throw new Exception("无法确认现有 xinput1_4.dll 属于 AzurLua。已保留文件，请先确认它的来源。");

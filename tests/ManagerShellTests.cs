@@ -118,14 +118,23 @@ class ManagerShellTests {
    Check(integration.Enabled&&integration.Text=="接入启动器","Selecting a different launcher did not restore the integration entry");
   }
   store.Config.ManagerHotkey=new TrialHotkey{key=135,control=true,alt=true,shift=true};store.Save();
-  using(var shell=new ManagerShell(store,true)){
+  using(var shell=new ManagerShell(store,ManagerPresentation.Tray)){
    Check(!shell.WindowVisible&&shell.RegisteredHotkey!=0,"Hidden manager did not register its global key");
+   Check(shell.BackgroundPresentation==ManagerPresentation.Tray,"Tray-only handoff did not preserve window visibility");
    int first=shell.RegisteredHotkey;SendMessage(shell.MessageWindow,0x312,new IntPtr(first),IntPtr.Zero);Application.DoEvents();
    Check(shell.WindowVisible,"Registered shortcut did not open the manager");
    shell.HideManager();Application.DoEvents();Check(!shell.WindowVisible,"Close did not retain tray residency");
    SendMessage(shell.MessageWindow,ManagerWindow.ShowMessage,IntPtr.Zero,IntPtr.Zero);Application.DoEvents();
    Check(shell.WindowVisible&&Application.OpenForms.OfType<MainForm>().Count()==1,"IPC activation created duplicate windows");
    Check(!Application.OpenForms.OfType<MainForm>().Single().TopMost,"Manager should only stay on top when explicitly pinned");
+   var managerForm=Application.OpenForms.OfType<MainForm>().Single();
+   Check(shell.BackgroundPresentation==ManagerPresentation.Background&&managerForm.ShowInTaskbar,
+    "Visible manager would be hidden from the taskbar during background elevation");
+   managerForm.WindowState=FormWindowState.Minimized;
+   Check(shell.BackgroundPresentation==ManagerPresentation.Minimized,"Minimized manager would be hidden from the taskbar during elevation");
+   managerForm.WindowState=FormWindowState.Maximized;
+   Check(shell.BackgroundPresentation==ManagerPresentation.Maximized,"Maximized state was lost during elevation");
+   managerForm.WindowState=FormWindowState.Normal;
    shell.SetHotkey(new TrialHotkey{key=135,control=true,alt=true,shift=true},true);
    Check(shell.RegisteredHotkey==first,"Saving an unchanged hotkey should keep its registration");
    using(var collision=new ManagerWindow("AzurLua Hotkey Test "+Guid.NewGuid().ToString("N"))){
@@ -139,9 +148,40 @@ class ManagerShellTests {
    SendMessage(shell.MessageWindow,0x312,new IntPtr(first),IntPtr.Zero);Check(!shell.WindowVisible&&shell.RegisteredHotkey==0,"Disabled shortcut still activates");
    shell.SetHotkey(saved.ManagerHotkey,true);
   }
-  using(var reopened=new ManagerShell(new Store(root),true)){Check(reopened.RegisteredHotkey!=0&&!reopened.WindowVisible,"Saved chord failed after reopening");}
+  using(var reopened=new ManagerShell(new Store(root),ManagerPresentation.Tray)){Check(reopened.RegisteredHotkey!=0&&!reopened.WindowVisible,"Saved chord failed after reopening");}
+  foreach(ManagerPresentation presentation in Enum.GetValues(typeof(ManagerPresentation)))
+   Check(ManagerShell.PresentationFromArguments(ManagerShell.HandoffArguments(presentation).Split(' '))==presentation,
+    "Elevation handoff arguments changed the requested presentation");
+  using(var foreground=new Form()){
+   foreground.Show();foreground.Activate();Application.DoEvents();
+   var active=Form.ActiveForm;
+   using(var reopened=new ManagerShell(new Store(root),ManagerPresentation.Background)){
+    Application.DoEvents();
+    var managerForm=Application.OpenForms.OfType<MainForm>().Single();
+    Check(reopened.WindowVisible&&managerForm.ShowInTaskbar&&managerForm.WindowState==FormWindowState.Normal,
+     "Elevated background startup did not show its taskbar window");
+    Check(Form.ActiveForm==active,"Elevated background startup activated the manager");
+    SendMessage(reopened.MessageWindow,ManagerWindow.ShowMessage,IntPtr.Zero,IntPtr.Zero);
+    Application.DoEvents();
+    Check(Form.ActiveForm==managerForm,"Manager could not be activated after a background handoff");
+   }
+  }
+  using(var reopened=new ManagerShell(new Store(root),ManagerPresentation.Minimized)){
+   Application.DoEvents();
+   var managerForm=Application.OpenForms.OfType<MainForm>().Single();
+   Check(reopened.WindowVisible&&managerForm.ShowInTaskbar&&managerForm.WindowState==FormWindowState.Minimized,
+    "Elevated minimized startup discarded its taskbar window");
+   reopened.ExitManager();
+   reopened.Dispose();
+  }
+  using(var reopened=new ManagerShell(new Store(root),ManagerPresentation.Maximized)){
+   Application.DoEvents();
+   var managerForm=Application.OpenForms.OfType<MainForm>().Single();
+   Check(reopened.WindowVisible&&managerForm.ShowInTaskbar&&managerForm.WindowState==FormWindowState.Maximized,
+    "Elevated background startup did not restore the maximized taskbar window");
+  }
   CheckDragOrder(Path.Combine(root,"drag-order"));
-  File.WriteAllText(Path.Combine(root,"proof.txt"),"PASS default Insert; hidden tray startup; global shortcut activation; window reuse; close-to-tray; unchanged binding; conflict preservation; custom chord persistence; disabled shortcut; reopen and cleanup; row-only hover repaint; floating drag preview; pointer tracking; drag insertion; edge scrolling; capture loss; order persistence");
+  File.WriteAllText(Path.Combine(root,"proof.txt"),"PASS default Insert; hidden tray startup; global shortcut activation; window reuse; close-to-tray; unchanged binding; conflict preservation; custom chord persistence; disabled shortcut; reopen and cleanup; elevation window-state handoff; background taskbar without activation; minimized taskbar; row-only hover repaint; floating drag preview; pointer tracking; drag insertion; edge scrolling; capture loss; order persistence");
   Console.WriteLine(File.ReadAllText(Path.Combine(root,"proof.txt")));return 0;
  }catch(Exception error){Directory.CreateDirectory(args[0]);File.WriteAllText(Path.Combine(args[0],"error.txt"),error.ToString());Console.Error.WriteLine(error);return 1;}}
 }

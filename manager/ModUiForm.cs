@@ -30,7 +30,7 @@ namespace AzLua {
             Size = new Size(UiStyle.S(620), UiStyle.S(500));
             MinimumSize = new Size(UiStyle.S(520), UiStyle.S(360));
             StartPosition = FormStartPosition.CenterParent;
-            Font = new Font("Microsoft YaHei UI", 9.5f);
+            Font = new Font(UiStyle.FontFamily, 9.5f);
             BackColor = UiStyle.CanvasBg;
             ForeColor = UiStyle.TextMain;
             AutoScaleMode = AutoScaleMode.None;
@@ -47,14 +47,19 @@ namespace AzLua {
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.S(44)));
             Controls.Add(root);
 
-            var card = new CardPanel { Dock = DockStyle.Fill, Padding = new Padding(UiStyle.S(18), UiStyle.S(16), UiStyle.S(18), UiStyle.S(14)), Margin = new Padding(0, 0, 0, UiStyle.S(10)) };
+            var card = new CardPanel { Dock = DockStyle.Fill, Radius = UiStyle.DialogRadius, Padding = new Padding(UiStyle.S(20), UiStyle.S(16), UiStyle.S(20), UiStyle.S(14)), Margin = new Padding(0, 0, 0, UiStyle.S(10)) };
             var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = UiStyle.CardBg };
+            UiStyle.ThemeScrollbars(scroll);
             var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Margin = new Padding(0), BackColor = UiStyle.CardBg };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.S(190)));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
             int row = 0;
             string group = null;
+            var headingText = new Label { Text = Text, AutoSize = true, Font = new Font(Font.FontFamily, 15f, FontStyle.Bold),
+                ForeColor = UiStyle.TextMain, Margin = new Padding(0, 0, 0, UiStyle.S(10)) };
+            grid.Controls.Add(headingText, 0, row++);
+            grid.SetColumnSpan(headingText, 2);
             if (!String.IsNullOrEmpty(schema.description)) {
                 var hint = new Label {
                     Text = schema.description,
@@ -94,7 +99,7 @@ namespace AzLua {
 
                 Control editor;
                 if (f.type == "checkbox") {
-                    editor = new CheckBox { AutoSize = true, BackColor = UiStyle.CardBg, ForeColor = UiStyle.TextMain, Margin = new Padding(0, UiStyle.S(10), 0, UiStyle.S(10)) };
+                    editor = new ToggleSwitch { AutoSize = true, BackColor = UiStyle.CardBg, ForeColor = UiStyle.TextMain, AccessibleName = label.Text };
                 } else if (f.type == "number" || f.type == "integer") {
                     string step = f.step.Value.ToString("0.######", CultureInfo.InvariantCulture);
                     int at = step.IndexOf('.');
@@ -155,11 +160,20 @@ namespace AzLua {
                     };
                 }
 
-                editor.Margin = new Padding(0, UiStyle.S(6), 0, UiStyle.S(10));
+                editor.Margin = new Padding(0, UiStyle.S(9), 0, UiStyle.S(8));
+                while (grid.RowStyles.Count <= row) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                grid.RowStyles[row] = new RowStyle(SizeType.Absolute, UiStyle.S(48));
                 editors.Add(f.key, editor);
-                tips.SetToolTip(editor, (f.description ?? "") + "\n" + f.key);
+                tips.SetToolTip(editor, f.description ?? f.key);
+                tips.SetToolTip(label, f.description ?? f.key);
                 grid.Controls.Add(label, 0, row);
-                grid.Controls.Add(editor, 1, row++);
+                Control editorSurface = editor;
+                int editorWidth = editor.Width;
+                if (!(editor is ToggleSwitch))
+                    editorSurface = new InputSurface(editor) {
+                        BackColor = UiStyle.CardBg, Width = editorWidth, Margin = new Padding(0, UiStyle.S(5), 0, UiStyle.S(5))
+                    };
+                grid.Controls.Add(editorSurface, 1, row++);
             }
 
             scroll.Controls.Add(grid);
@@ -168,7 +182,7 @@ namespace AzLua {
 
             status.Dock = DockStyle.Fill;
             status.ForeColor = UiStyle.TextMuted;
-            status.Font = new Font("Microsoft YaHei UI", 8.8f);
+            status.Font = new Font(UiStyle.FontFamily, 8.8f);
             status.BackColor = UiStyle.CanvasBg;
             status.TextAlign = ContentAlignment.MiddleLeft;
             root.Controls.Add(status, 0, 1);
@@ -195,9 +209,9 @@ namespace AzLua {
 
         SoftButton MakeBtn(string text, Action action, bool primary) {
             var b = new SoftButton { Text = text, Height = UiStyle.S(34), Margin = new Padding(0, 0, UiStyle.S(8), 0) };
-            b.Font = new Font("Microsoft YaHei UI", 9.5f, primary ? FontStyle.Bold : FontStyle.Regular);
-            if (primary) b.ApplyPalette(UiStyle.Accent, UiStyle.AccentHover, Color.White, false, Color.Empty);
-            else b.ApplyPalette(Color.White, UiStyle.HoverBg, UiStyle.TextMain, true, UiStyle.Border);
+            b.Font = new Font(UiStyle.FontFamily, 9.5f, primary ? FontStyle.Bold : FontStyle.Regular);
+            if (primary) b.UsePrimary();
+            else b.UseSecondary();
             b.FitWidth(86, 24);
             b.Click += (s, e) => { try { action(); } catch (Exception error) { status.Text = error.Message; } };
             return b;

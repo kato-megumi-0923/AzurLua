@@ -1,51 +1,28 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
-using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace AzLua {
     internal static class AppIconBank {
-        static Bitmap cachedBitmap;
         static Icon cachedIcon;
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool DestroyIcon(IntPtr hIcon);
 
-        internal static Bitmap GetBitmap() {
-            if (cachedBitmap != null) return cachedBitmap;
-            try {
-                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app_icon.png")) {
-                    if (s == null) return null;
-                    using (var raw = new Bitmap(s))
-                        cachedBitmap = new Bitmap(raw);
-                    return cachedBitmap;
-                }
-            } catch { return null; }
-        }
-
         internal static Icon GetIcon() {
             if (cachedIcon != null) return cachedIcon;
             try {
-                cachedIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                if (cachedIcon != null) return cachedIcon;
-            } catch { }
-            Bitmap src = GetBitmap();
-            if (src == null) return null;
-            try {
-                using (var resized = new Bitmap(128, 128)) {
-                    using (var g = Graphics.FromImage(resized)) {
-                        g.SmoothingMode = SmoothingMode.AntiAlias;
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.DrawImage(src, 0, 0, 128, 128);
-                    }
-                    IntPtr hIcon = resized.GetHicon();
+                using (var bitmap = new Bitmap(64, 64, PixelFormat.Format32bppPArgb)) {
+                    using (var graphics = Graphics.FromImage(bitmap))
+                        BrandMark.Draw(graphics, 63, 15);
+                    IntPtr hIcon = bitmap.GetHicon();
                     try {
                         cachedIcon = (Icon)Icon.FromHandle(hIcon).Clone();
                         return cachedIcon;
@@ -53,12 +30,16 @@ namespace AzLua {
                         DestroyIcon(hIcon);
                     }
                 }
-            } catch { return null; }
+            } catch {
+                try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+                catch { return null; }
+            }
         }
     }
 
     public class MonitorDpiForm : Form {
         internal int WindowDpi { get; private set; }
+        readonly UiTransition entrance = new UiTransition();
         public MonitorDpiForm(){ WindowDpi=(int)Math.Round(UiStyle.Scale*96); AutoScaleMode=AutoScaleMode.None; }
         void ApplyDpi(int dpi){
             if(dpi<=0||WindowDpi==dpi)return;
@@ -71,13 +52,28 @@ namespace AzLua {
         void UpdateListMetrics(Control parent){
             foreach(Control child in parent.Controls){
                 var list=child as ModListBox;
-                if(list!=null)list.ItemHeight=UiStyle.Pixels(list,64);
+                if(list!=null)list.ItemHeight=UiStyle.Pixels(list,ModListBox.RowHeight);
                 if(child.HasChildren)UpdateListMetrics(child);
             }
         }
         protected override void OnShown(EventArgs e){
             using(var graphics=CreateGraphics())ApplyDpi((int)Math.Round(graphics.DpiX));
             base.OnShown(e);
+            if (Modal && UiStyle.MotionEnabled && !IsDisposed)
+                entrance.Start(UiStyle.PaneDuration, progress => Opacity = 0.70 + 0.30 * progress);
+            else if (!IsDisposed && Opacity < 1) Opacity = 1;
+        }
+        protected override void OnLoad(EventArgs e){
+            if (Modal && UiStyle.MotionEnabled) Opacity = 0.70;
+            base.OnLoad(e);
+        }
+        protected override void OnHandleCreated(EventArgs e){
+            base.OnHandleCreated(e);
+            UiStyle.ApplyWindowChrome(this);
+        }
+        protected override void Dispose(bool disposing){
+            if(disposing) entrance.Dispose();
+            base.Dispose(disposing);
         }
         protected override void WndProc(ref Message m){
             if(m.Msg==0x02E0 && m.LParam!=IntPtr.Zero){
@@ -93,7 +89,102 @@ namespace AzLua {
         struct NativeRect { public int Left,Top,Right,Bottom; }
     }
 
+    public class ThemedDialog : MonitorDpiForm {
+        internal Button PrimaryAction { get; set; }
+        public ThemedDialog() {
+            BackColor = UiStyle.CanvasBg;
+            ForeColor = UiStyle.TextMain;
+            Font = new Font(UiStyle.FontFamily, 9.5f);
+            Icon = AppIconBank.GetIcon();
+        }
+        protected override void OnLoad(EventArgs e) {
+            StyleChildren(this);
+            base.OnLoad(e);
+        }
+        void StyleChildren(Control parent) {
+            foreach (Control control in parent.Controls) {
+                var button = control as Button;
+                var grid = control as DataGridView;
+                var input = control as TextBoxBase;
+                var list = control as ListControl;
+                var numeric = control as NumericUpDown;
+                if (button != null) {
+                    bool primary = button == PrimaryAction || button == AcceptButton;
+                    button.UseVisualStyleBackColor = false;
+                    button.BackColor = primary ? UiStyle.AccentButton : UiStyle.GraySoft;
+                    button.ForeColor = primary ? UiStyle.OnAccent : UiStyle.TextMain;
+                    button.FlatStyle = FlatStyle.Flat;
+                    button.FlatAppearance.BorderSize = 0;
+                    button.FlatAppearance.MouseOverBackColor = primary ? UiStyle.AccentButtonHover : UiStyle.HoverBg;
+                    button.FlatAppearance.MouseDownBackColor = primary ? UiStyle.AccentButtonHover : UiStyle.PressBg;
+                } else if (grid != null) {
+                    grid.EnableHeadersVisualStyles = false;
+                    grid.BackgroundColor = UiStyle.CardBg;
+                    grid.GridColor = UiStyle.Divider;
+                    grid.DefaultCellStyle.BackColor = UiStyle.CardBg;
+                    grid.DefaultCellStyle.ForeColor = UiStyle.TextMain;
+                    grid.DefaultCellStyle.SelectionBackColor = UiStyle.SelectedBg;
+                    grid.DefaultCellStyle.SelectionForeColor = UiStyle.AccentInk;
+                    grid.ColumnHeadersDefaultCellStyle.BackColor = UiStyle.Sidebar;
+                    grid.ColumnHeadersDefaultCellStyle.ForeColor = UiStyle.TextMuted;
+                    grid.RowHeadersDefaultCellStyle = grid.ColumnHeadersDefaultCellStyle;
+                } else if (input != null || list != null || numeric != null) {
+                    control.BackColor = UiStyle.CardBg;
+                    control.ForeColor = UiStyle.TextMain;
+                    if (input != null) input.BorderStyle = BorderStyle.FixedSingle;
+                    var combo = control as ComboBox;
+                    if (combo != null) combo.FlatStyle = FlatStyle.Flat;
+                    UiStyle.ThemeScrollbars(control);
+                }
+                if (control.HasChildren) StyleChildren(control);
+            }
+        }
+    }
+
     internal static class UiStyle {
+        internal const int HoverDuration = 150, PressDuration = 105, PaneDuration = 280;
+        internal const int SmallRadius = 8, RowRadius = 14, PaneRadius = 20, DialogRadius = 26;
+        internal static readonly bool Dark = ReadDarkAppearance();
+        internal static readonly string FontFamily = PickFontFamily();
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
+        [DllImport("uxtheme.dll", CharSet=CharSet.Unicode)] static extern int SetWindowTheme(IntPtr window, string application, string id);
+
+        static bool ReadDarkAppearance() {
+            if (SystemInformation.HighContrast) return false;
+            try {
+                var value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "AppsUseLightTheme", 1);
+                return value is int && (int)value == 0;
+            } catch (System.Security.SecurityException) { return false; }
+        }
+
+        static string PickFontFamily() {
+            using (var candidate = new Font("Noto Sans SC", 10f))
+                return String.Equals(candidate.Name, "Noto Sans SC", StringComparison.OrdinalIgnoreCase)
+                    ? candidate.Name : "Microsoft YaHei UI";
+        }
+
+        internal static bool MotionEnabled {
+            get { int enable; return !SystemInformation.HighContrast &&
+                (!SystemParametersInfo(0x1042, 0, out enable, 0) || enable != 0); }
+        }
+
+        internal static void ApplyWindowChrome(Form form) {
+            if (!Dark) return;
+            int enabled = 1;
+            try {
+                if (DwmSetWindowAttribute(form.Handle, 20, ref enabled, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(form.Handle, 19, ref enabled, sizeof(int));
+            } catch (DllNotFoundException) { }
+        }
+
+        internal static void ThemeScrollbars(Control control) {
+            if (!Dark) return;
+            control.HandleCreated += (s, e) => SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+            if (control.IsHandleCreated) SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+        }
         internal static float Scale {
             get { using(var g=Graphics.FromHwnd(IntPtr.Zero))return g.DpiX/96f; }
         }
@@ -103,39 +194,47 @@ namespace AzLua {
             return form==null?S(px):(int)Math.Round(px*form.WindowDpi/96f);
         }
 
-        internal static readonly Color CanvasBg = Color.FromArgb(245, 247, 250);
-        internal static readonly Color CardBg = Color.White;
-        internal static readonly Color Border = Color.FromArgb(226, 232, 240);
-        internal static readonly Color Divider = Color.FromArgb(241, 245, 249);
-        internal static readonly Color HoverBg = Color.FromArgb(248, 250, 252);
-        internal static readonly Color SelectedBg = Color.FromArgb(239, 246, 255);
-        internal static readonly Color TextMain = Color.FromArgb(15, 23, 42);
-        internal static readonly Color TextSub = Color.FromArgb(71, 85, 105);
-        internal static readonly Color TextMuted = Color.FromArgb(100, 116, 139);
+        static Color Tone(int light, int dark) { return Color.FromArgb(unchecked((int)0xff000000) | (Dark ? dark : light)); }
+        internal static Color Mix(Color from, Color to, float amount) {
+            return Color.FromArgb(
+                (int)Math.Round(from.R + (to.R - from.R) * amount),
+                (int)Math.Round(from.G + (to.G - from.G) * amount),
+                (int)Math.Round(from.B + (to.B - from.B) * amount));
+        }
 
-        internal static readonly Color Accent = Color.FromArgb(37, 99, 235);
-        internal static readonly Color AccentHover = Color.FromArgb(29, 78, 216);
-        internal static readonly Color AccentSoft = Color.FromArgb(219, 234, 254);
-
-        internal static readonly Color GreenSolid = Color.FromArgb(22, 163, 74);
-        internal static readonly Color GreenHover = Color.FromArgb(21, 128, 61);
-        internal static readonly Color GreenSoft = Color.FromArgb(220, 252, 231);
-        internal static readonly Color GreenText = Color.FromArgb(21, 128, 61);
-
-        internal static readonly Color AmberSolid = Color.FromArgb(217, 119, 6);
-        internal static readonly Color AmberHover = Color.FromArgb(180, 83, 9);
-        internal static readonly Color AmberSoft = Color.FromArgb(254, 243, 199);
-        internal static readonly Color AmberText = Color.FromArgb(180, 83, 9);
-
-        internal static readonly Color RedSolid = Color.FromArgb(220, 38, 38);
-        internal static readonly Color RedHover = Color.FromArgb(185, 28, 28);
-        internal static readonly Color RedSoft = Color.FromArgb(254, 226, 226);
-        internal static readonly Color RedText = Color.FromArgb(185, 28, 28);
-
-        internal static readonly Color GraySoft = Color.FromArgb(241, 245, 249);
+        // Cloudy uses neutral surfaces, quiet secondary ink and a warm red accent.
+        internal static readonly Color CanvasBg = Tone(0xf8f7f8, 0x141416);
+        internal static readonly Color CardBg = Tone(0xffffff, 0x202023);
+        internal static readonly Color Sidebar = Tone(0xf4f4f6, 0x1c1c1f);
+        internal static readonly Color Border = Tone(0xe9e8eb, 0x353538);
+        internal static readonly Color Divider = Tone(0xefedf0, 0x303033);
+        internal static readonly Color HoverBg = Tone(0xf4f3f5, 0x2c2b30);
+        internal static readonly Color PressBg = Tone(0xebe9ed, 0x39383d);
+        internal static readonly Color FocusMark = Tone(0x797981, 0xb4b4bf);
+        internal static readonly Color TextMain = Tone(0x1d1d1f, 0xf5f5f7);
+        internal static readonly Color TextSub = Tone(0x505057, 0xcbc9d0);
+        internal static readonly Color TextMuted = Tone(0x66666e, 0xa7a5b0);
+        internal static readonly Color Accent = Tone(0xd93243, 0xf25260);
+        internal static readonly Color AccentButton = Tone(0xd93243, 0xbb2b40);
+        internal static readonly Color AccentButtonHover = Tone(0xc7263a, 0xc83249);
+        internal static readonly Color AccentInk = Tone(0xb9223a, 0xff8993);
+        internal static readonly Color OnAccent = Color.White;
+        internal static readonly Color AccentSoft = Tone(0xfdecef, 0x40252b);
+        internal static readonly Color SelectedBg = Tone(0xfcedf0, 0x38252c);
+        internal static readonly Color GreenSoft = Tone(0xe8f5ed, 0x21372e);
+        internal static readonly Color GreenText = Tone(0x226d47, 0x91d9aa);
+        internal static readonly Color AmberSoft = Tone(0xfaf0e5, 0x3a2d24);
+        internal static readonly Color AmberText = Tone(0x915019, 0xf0bf89);
+        internal static readonly Color RedSolid = Tone(0xe5484d, 0xe5484d);
+        internal static readonly Color RedHover = Tone(0xc73443, 0xd83e49);
+        internal static readonly Color RedSoft = Tone(0xfcebed, 0x3f252b);
+        internal static readonly Color RedText = Tone(0xb4233b, 0xff939e);
+        internal static readonly Color GraySoft = Tone(0xf2f1f4, 0x2b2b30);
+        internal static readonly Color Shadow = Color.Black;
 
         internal static GraphicsPath RoundedRect(Rectangle rect, int radius) {
             var path = new GraphicsPath();
+            if (rect.Width <= 0 || rect.Height <= 0) return path;
             int d = Math.Max(2, radius * 2);
             if (d > rect.Width) d = rect.Width;
             if (d > rect.Height) d = rect.Height;
@@ -148,29 +247,242 @@ namespace AzLua {
         }
     }
 
-    internal sealed class CardPanel : Panel {
+    internal sealed class UiTransition : IDisposable {
+        readonly Stopwatch clock = new Stopwatch();
+        Timer timer;
+        Action<float> paint;
+        int duration;
+        internal void Start(int milliseconds, Action<float> frame) {
+            Stop();
+            if (!UiStyle.MotionEnabled) { frame(1f); return; }
+            if (timer == null) {
+                timer = new Timer { Interval = 15 };
+                timer.Tick += Tick;
+            }
+            paint = frame;
+            duration = milliseconds;
+            clock.Restart();
+            timer.Start();
+            frame(0f);
+        }
+        void Tick(object sender, EventArgs e) {
+            float t = Math.Min(1f, (float)clock.Elapsed.TotalMilliseconds / duration);
+            var frame = paint;
+            if (t >= 1f) Stop();
+            if (frame != null) frame(1f - (1f - t) * (1f - t) * (1f - t));
+        }
+        internal void Stop() {
+            if (timer != null) timer.Stop();
+            clock.Stop();
+            paint = null;
+        }
+        public void Dispose() {
+            Stop();
+            if (timer != null) timer.Dispose();
+        }
+    }
+
+    internal class CardPanel : Panel {
         public int Radius { get; set; }
         public Color FillColor { get; set; }
         public Color StrokeColor { get; set; }
 
         public CardPanel() {
-            Radius = UiStyle.S(10);
+            Radius = UiStyle.PaneRadius;
             FillColor = UiStyle.CardBg;
             StrokeColor = UiStyle.Border;
             DoubleBuffered = true;
             BackColor = UiStyle.CanvasBg;
-            Resize += (s, e) => Invalidate();
+            SetStyle(ControlStyles.ResizeRedraw, true);
         }
 
         protected override void OnPaint(PaintEventArgs e) {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (var path = UiStyle.RoundedRect(rect, Radius))
-            using (var brush = new SolidBrush(FillColor))
-            using (var pen = new Pen(StrokeColor, 1f)) {
+            using (var path = UiStyle.RoundedRect(rect, UiStyle.Pixels(this, Radius)))
+            using (var brush = new SolidBrush(FillColor)) {
                 e.Graphics.FillPath(brush, path);
-                e.Graphics.DrawPath(pen, path);
+                if (!StrokeColor.IsEmpty)
+                    using (var pen = new Pen(StrokeColor))
+                        e.Graphics.DrawPath(pen, path);
             }
+        }
+    }
+
+    internal class InputSurface : CardPanel {
+        protected readonly Control Input;
+        internal InputSurface(Control input) {
+            Input = input;
+            Radius = UiStyle.SmallRadius;
+            FillColor = UiStyle.GraySoft;
+            StrokeColor = Color.Empty;
+            Padding = new Padding(UiStyle.S(10), 0, UiStyle.S(10), 0);
+            Height = UiStyle.S(36);
+            input.BackColor = FillColor;
+            input.ForeColor = UiStyle.TextMain;
+            var text = input as TextBoxBase;
+            if (text != null) text.BorderStyle = BorderStyle.None;
+            var number = input as UpDownBase;
+            if (number != null) {
+                number.BorderStyle = BorderStyle.None;
+                foreach (Control child in number.Controls) UiStyle.ThemeScrollbars(child);
+            }
+            input.Enter += (s, e) => SetFocusSurface(true);
+            input.Leave += (s, e) => SetFocusSurface(false);
+            Controls.Add(input);
+        }
+        void SetFocusSurface(bool focused) {
+            FillColor = focused ? UiStyle.Mix(UiStyle.GraySoft, UiStyle.PressBg, .55f) : UiStyle.GraySoft;
+            Input.BackColor = FillColor;
+            Invalidate();
+        }
+        protected override void OnLayout(LayoutEventArgs e) {
+            base.OnLayout(e);
+            if (Input == null) return;
+            int height = Input.GetPreferredSize(ClientSize).Height;
+            Input.SetBounds(Padding.Left, (ClientSize.Height - height) / 2,
+                Math.Max(0, ClientSize.Width - Padding.Horizontal), height);
+        }
+        protected override void OnClick(EventArgs e) { Input.Focus(); base.OnClick(e); }
+    }
+
+    internal sealed class SearchField : InputSurface {
+        readonly Label placeholder;
+        internal SearchField(TextBox input, string cue) : base(input) {
+            Radius = UiStyle.RowRadius;
+            Padding = new Padding(UiStyle.S(35), 0, UiStyle.S(12), 0);
+            input.AccessibleName = cue;
+            placeholder = new Label { Text = cue, ForeColor = UiStyle.TextMuted, BackColor = FillColor,
+                AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            placeholder.Click += (s, e) => input.Focus();
+            input.GotFocus += (s, e) => UpdatePlaceholder();
+            input.LostFocus += (s, e) => UpdatePlaceholder();
+            input.TextChanged += (s, e) => UpdatePlaceholder();
+            Controls.Add(placeholder);
+            placeholder.BringToFront();
+            UpdatePlaceholder();
+        }
+        void UpdatePlaceholder() { placeholder.Visible = !Input.Focused && String.IsNullOrEmpty(Input.Text); }
+        protected override void OnLayout(LayoutEventArgs e) {
+            base.OnLayout(e);
+            if (placeholder != null) placeholder.Bounds = Input.Bounds;
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            base.OnPaint(e);
+            int diameter = UiStyle.Pixels(this, 10);
+            int x = UiStyle.Pixels(this, 13), y = (Height - diameter) / 2 - 1;
+            using (var pen = new Pen(UiStyle.TextMuted, UiStyle.Pixels(this, 1))) {
+                e.Graphics.DrawEllipse(pen, x, y, diameter, diameter);
+                int tip = UiStyle.Pixels(this, 3);
+                e.Graphics.DrawLine(pen, x + diameter - 1, y + diameter - 1, x + diameter + tip, y + diameter + tip);
+            }
+        }
+    }
+
+    internal sealed class BrandMark : Control {
+        internal BrandMark() {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            int side = Math.Min(Width, Height) - 1;
+            if (side < 4) return;
+            Draw(e.Graphics, side, UiStyle.Pixels(this, UiStyle.SmallRadius));
+        }
+        internal static void Draw(Graphics g, int side, int radius) {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = UiStyle.RoundedRect(new Rectangle(0, 0, side, side), radius))
+            using (var fill = new SolidBrush(UiStyle.AccentButton))
+                g.FillPath(fill, path);
+            // AzurLua's angular monogram, redrawn to read at the mark's smaller size.
+            using (var pen = new Pen(UiStyle.OnAccent, side * .075f) {
+                StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
+            })
+                g.DrawLines(pen, new[] {new PointF(side * .24f, side * .70f), new PointF(side * .24f, side * .34f),
+                    new PointF(side * .50f, side * .57f), new PointF(side * .76f, side * .34f), new PointF(side * .76f, side * .70f)});
+        }
+    }
+
+    internal sealed class StatusLine : Label {
+        readonly UiTransition hint = new UiTransition();
+        protected override void OnTextChanged(EventArgs e) {
+            base.OnTextChanged(e);
+            if (!IsHandleCreated || !Visible) return;
+            hint.Start(UiStyle.PaneDuration, progress =>
+                BackColor = UiStyle.Mix(UiStyle.CanvasBg, UiStyle.AccentSoft, .45f * (1f - progress)));
+        }
+        protected override void Dispose(bool disposing) {
+            if (disposing) hint.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class CloudyMenuRenderer : ToolStripProfessionalRenderer {
+        sealed class MenuColors : ProfessionalColorTable {
+            public MenuColors() { UseSystemColors = false; }
+            public override Color ToolStripDropDownBackground { get { return UiStyle.CardBg; } }
+            public override Color MenuBorder { get { return UiStyle.Border; } }
+            public override Color ImageMarginGradientBegin { get { return UiStyle.CardBg; } }
+            public override Color ImageMarginGradientMiddle { get { return UiStyle.CardBg; } }
+            public override Color ImageMarginGradientEnd { get { return UiStyle.CardBg; } }
+        }
+        internal CloudyMenuRenderer() : base(new MenuColors()) {}
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+            if (!e.Item.Selected) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2);
+            using (var path = UiStyle.RoundedRect(rect, UiStyle.S(UiStyle.SmallRadius)))
+            using (var brush = new SolidBrush(UiStyle.HoverBg)) e.Graphics.FillPath(brush, path);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+            e.TextColor = e.Item.Enabled ? UiStyle.TextMain : UiStyle.TextMuted;
+            base.OnRenderItemText(e);
+        }
+    }
+
+    internal sealed class ToggleSwitch : CheckBox {
+        float position;
+        readonly UiTransition motion = new UiTransition();
+        internal ToggleSwitch() {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+        }
+        public override Size GetPreferredSize(Size proposedSize) {
+            var text = String.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+            return new Size(UiStyle.Pixels(this, 34) + (text.IsEmpty ? 0 : UiStyle.Pixels(this, 8) + text.Width),
+                Math.Max(UiStyle.Pixels(this, 24), text.Height));
+        }
+        protected override void OnCheckedChanged(EventArgs e) {
+            float from = position;
+            float to = Checked ? 1f : 0f;
+            if (IsHandleCreated) motion.Start(UiStyle.HoverDuration, t => { position = from + (to - from) * t; Invalidate(); });
+            else position = to;
+            base.OnCheckedChanged(e);
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            int w = UiStyle.Pixels(this, 34), h = UiStyle.Pixels(this, 20), inset = UiStyle.Pixels(this, 3);
+            var track = new Rectangle(0, (Height-h)/2, w, h);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = UiStyle.RoundedRect(track, h / 2))
+            using (var fill = new SolidBrush(Enabled ? UiStyle.Mix(UiStyle.PressBg, UiStyle.AccentButton, position) : UiStyle.GraySoft)) {
+                e.Graphics.FillPath(fill, path);
+                if (Focused && ShowFocusCues)
+                    using (var pen = new Pen(UiStyle.FocusMark)) e.Graphics.DrawPath(pen, path);
+            }
+            int knob = h - 2 * inset;
+            using (var brush = new SolidBrush(UiStyle.OnAccent))
+                e.Graphics.FillEllipse(brush, track.X + inset + (w - h) * position, track.Y + inset, knob, knob);
+            if (!String.IsNullOrEmpty(Text)) {
+                int left = w + UiStyle.Pixels(this, 8);
+                TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(left, 0, Math.Max(0, Width - left), Height),
+                    Enabled ? ForeColor : UiStyle.TextMuted, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            }
+        }
+        protected override void Dispose(bool disposing) {
+            if (disposing) motion.Dispose();
+            base.Dispose(disposing);
         }
     }
 
@@ -183,7 +495,7 @@ namespace AzLua {
             PillBackColor = UiStyle.GraySoft;
             PillTextColor = UiStyle.TextMuted;
             BackColor = Color.Transparent;
-            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            Font = new Font(UiStyle.FontFamily, 9f, FontStyle.Bold);
             Height = UiStyle.S(28);
         }
 
@@ -220,21 +532,24 @@ namespace AzLua {
         public Color BorderColor { get; set; }
         public int Radius { get; set; }
         public bool ShowBorder { get; set; }
-        bool hovered;
-        bool pressed;
+        bool hovered, pressed, keyboardPressed;
+        float hoverAmount, pressAmount;
+        readonly UiTransition hoverMotion = new UiTransition(), pressMotion = new UiTransition();
 
         public SoftButton() {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-            NormalBg = Color.White;
-            HoverBg = UiStyle.HoverBg;
+            SetStyle(ControlStyles.Selectable, true);
+            AccessibleRole = AccessibleRole.PushButton;
+            TabStop = true;
+            NormalBg = UiStyle.GraySoft;
+            HoverBg = UiStyle.PressBg;
             NormalFg = UiStyle.TextMain;
             BorderColor = UiStyle.Border;
-            ShowBorder = true;
-            Radius = UiStyle.S(8);
-            Height = UiStyle.S(34);
+            Radius = 999;
+            Height = UiStyle.S(36);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            Font = new Font(UiStyle.FontFamily, 9.5f, FontStyle.Regular);
         }
 
         public void ApplyPalette(Color bg, Color hover, Color fg, bool border, Color borderCol) {
@@ -246,27 +561,79 @@ namespace AzLua {
             Invalidate();
         }
 
+        internal void UsePrimary() { ApplyPalette(UiStyle.AccentButton, UiStyle.AccentButtonHover, UiStyle.OnAccent, false, Color.Empty); }
+        internal void UseSecondary() { ApplyPalette(UiStyle.GraySoft, UiStyle.PressBg, UiStyle.TextMain, false, Color.Empty); }
+        internal void UseQuiet() { ApplyPalette(Color.Transparent, UiStyle.HoverBg, UiStyle.TextMain, false, Color.Empty); }
+
         public void FitWidth(int minWidth = 76, int padX = 24) {
             var sz = TextRenderer.MeasureText(Text ?? "", Font);
             Width = Math.Max(UiStyle.S(minWidth), sz.Width + UiStyle.S(padX));
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+        void Hover(bool value) {
+            if (hovered == value) return;
+            hovered = value;
+            float from = hoverAmount;
+            hoverMotion.Start(UiStyle.HoverDuration, t => { hoverAmount = from + ((value ? 1f : 0f) - from) * t; Invalidate(); });
+        }
+        void Press(bool value) {
+            if (pressed == value) return;
+            pressed = value;
+            float from = pressAmount;
+            pressMotion.Start(UiStyle.PressDuration, t => { pressAmount = from + ((value ? 1f : 0f) - from) * t; Invalidate(); });
+        }
+        protected override void OnMouseEnter(EventArgs e) { Hover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { Hover(false); Press(false); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) Press(true); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { Press(false); base.OnMouseUp(e); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { if (!Capture) Press(false); base.OnMouseCaptureChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { keyboardPressed = false; Press(false); Invalidate(); base.OnLostFocus(e); }
+        protected override bool IsInputKey(Keys keyData) {
+            return keyData == Keys.Enter || keyData == Keys.Space || base.IsInputKey(keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e) {
+            if (e.KeyData == Keys.Space || e.KeyData == Keys.Enter) {
+                keyboardPressed = true;
+                Press(true);
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
+        protected override void OnKeyPress(KeyPressEventArgs e) {
+            if (keyboardPressed && (e.KeyChar == ' ' || e.KeyChar == '\r')) e.Handled = true;
+            base.OnKeyPress(e);
+        }
+        protected override void OnKeyUp(KeyEventArgs e) {
+            if (keyboardPressed && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)) {
+                keyboardPressed = false;
+                Press(false);
+                e.Handled = true;
+                OnClick(EventArgs.Empty);
+            }
+            base.OnKeyUp(e);
+        }
+        protected override void Dispose(bool disposing) {
+            if (disposing) { hoverMotion.Dispose(); pressMotion.Dispose(); }
+            base.Dispose(disposing);
+        }
 
         protected override void OnPaint(PaintEventArgs e) {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color bg = !Enabled ? UiStyle.GraySoft : (pressed || hovered ? HoverBg : NormalBg);
+            float press = UiStyle.MotionEnabled ? pressAmount : 0f;
+            int x = (int)Math.Round(Width * .02f * press), y = (int)Math.Round(Height * .02f * press);
+            var rect = new Rectangle(x, y, Width - 2 * x - 1, Height - 2 * y - 1);
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+            Color surface = Parent == null ? UiStyle.CardBg : Parent.BackColor;
+            Color bg = !Enabled ? UiStyle.GraySoft : UiStyle.Mix(
+                NormalBg.A == 0 ? surface : NormalBg, HoverBg, Math.Max(hoverAmount, pressAmount));
             Color fg = !Enabled ? UiStyle.TextMuted : NormalFg;
-            using (var path = UiStyle.RoundedRect(rect, Radius))
+            using (var path = UiStyle.RoundedRect(rect, Math.Min(rect.Height / 2, UiStyle.Pixels(this, Math.Min(Radius, UiStyle.DialogRadius)))))
             using (var brush = new SolidBrush(bg)) {
                 e.Graphics.FillPath(brush, path);
-                if (ShowBorder) {
-                    using (var pen = new Pen(BorderColor, 1f))
+                if (ShowBorder || (Focused && ShowFocusCues)) {
+                    using (var pen = new Pen(Focused && ShowFocusCues ? UiStyle.FocusMark : BorderColor, 1f))
                         e.Graphics.DrawPath(pen, path);
                 }
             }
@@ -282,6 +649,7 @@ namespace AzLua {
     }
 
     internal sealed class ModListBox : ListBox {
+        internal const int RowHeight = 56;
         const int MouseMoveMessage = 0x0200;
         const int LeftButtonUpMessage = 0x0202;
         const int LeftButtonFlag = 0x0001;
@@ -293,24 +661,28 @@ namespace AzLua {
         public event Action<int, int> ModMoved;
         public bool AllowReorder = true;
         int hoverIndex = -1;
+        int departingHover = -1;
+        float hoverLevel, departingLevel;
         int dragFrom = -1, dragTo = -1;
         Point dragStart, dragPointer, previewAnchor;
         bool dragging;
         DragCardWindow dragCard;
         readonly Timer scrollTimer = new Timer { Interval = 90 };
-        readonly Font titleFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
-        readonly Font subFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular);
-        readonly Font pillFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
+        readonly UiTransition hoverMotion = new UiTransition();
+        readonly Font titleFont = new Font(UiStyle.FontFamily, 10f, FontStyle.Bold);
+        readonly Font subFont = new Font(UiStyle.FontFamily, 8.5f, FontStyle.Regular);
+        readonly Font pillFont = new Font(UiStyle.FontFamily, 8.5f, FontStyle.Bold);
 
         public ModListBox() {
             DrawMode = DrawMode.OwnerDrawFixed;
-            ItemHeight = UiStyle.Pixels(this,64);
+            ItemHeight = UiStyle.Pixels(this,RowHeight);
             BorderStyle = BorderStyle.None;
             BackColor = UiStyle.CardBg;
             IntegralHeight = false;
             DoubleBuffered = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             scrollTimer.Tick += (s, e) => ScrollDuringDrag();
+            UiStyle.ThemeScrollbars(this);
         }
 
         internal void CancelDrag() {
@@ -392,9 +764,25 @@ namespace AzLua {
         void SetHoverIndex(int index) {
             if (index == hoverIndex) return;
             int previous = hoverIndex;
+            int stale = departingHover;
+            float startIn = index == stale ? departingLevel : 0f;
+            float startOut = hoverLevel;
+            departingHover = previous;
             hoverIndex = index;
-            InvalidateRow(previous);
-            InvalidateRow(index);
+            if (stale != index && stale != previous) InvalidateRow(stale);
+            hoverMotion.Start(UiStyle.HoverDuration, t => {
+                hoverLevel = startIn + (1f - startIn) * t;
+                departingLevel = startOut * (1f - t);
+                InvalidateRow(previous);
+                InvalidateRow(index);
+                if (t >= 1f) departingHover = -1;
+            });
+        }
+
+        internal void ResetRowHover() {
+            hoverMotion.Stop();
+            hoverIndex = departingHover = -1;
+            hoverLevel = departingLevel = 0f;
         }
 
         void InvalidateRow(int index) {
@@ -443,7 +831,11 @@ namespace AzLua {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 CancelDrag();
+                hoverMotion.Dispose();
                 scrollTimer.Dispose();
+                titleFont.Dispose();
+                subFont.Dispose();
+                pillFont.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -490,22 +882,17 @@ namespace AzLua {
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
             bool selected = (state & DrawItemState.Selected) == DrawItemState.Selected;
-            bool hovered = index == hoverIndex && !dragging;
             bool lifted = dragging && dragCard != null && index == dragFrom;
-            Color bg = lifted ? UiStyle.CanvasBg : (selected ? UiStyle.SelectedBg : (hovered ? UiStyle.HoverBg : UiStyle.CardBg));
-            g.Clear(bg);
-
+            float hover = dragging ? 0f : index == hoverIndex ? hoverLevel : index == departingHover ? departingLevel : 0f;
+            g.Clear(UiStyle.CardBg);
+            var rowSurface = Rectangle.Inflate(bounds, -UiStyle.Pixels(this, 2), -UiStyle.Pixels(this, 2));
+            if (lifted || selected || hover > 0f)
+                using (var path = UiStyle.RoundedRect(rowSurface, UiStyle.Pixels(this, UiStyle.RowRadius)))
+                using (var brush = new SolidBrush(lifted ? UiStyle.GraySoft : selected ? UiStyle.SelectedBg : UiStyle.Mix(UiStyle.CardBg, UiStyle.HoverBg, hover)))
+                    g.FillPath(brush, path);
             if (lifted) return;
 
-            if (selected) {
-                using (var bar = new SolidBrush(UiStyle.Accent))
-                    g.FillRectangle(bar, bounds.X, bounds.Y + UiStyle.Pixels(this, 8), UiStyle.Pixels(this, 3), bounds.Height - UiStyle.Pixels(this, 16));
-            }
-
-            using (var sep = new Pen(UiStyle.Divider, 1f))
-                g.DrawLine(sep, bounds.X + UiStyle.Pixels(this, 16), bounds.Bottom - 1, bounds.Right - UiStyle.Pixels(this, 16), bounds.Bottom - 1);
-
-            DrawRowContent(g, row, bounds);
+            DrawRowContent(g, row, bounds, selected);
 
             // 落点：目标行上沿或下沿的细强调线，两端加小方块收头。
             if (dragging && dragTo == index && dragTo != dragFrom) {
@@ -513,11 +900,10 @@ namespace AzLua {
                 int y = below ? bounds.Bottom - UiStyle.Pixels(this, 3) : bounds.Y + 1;
                 int lw = Math.Max(1, bounds.Width - UiStyle.Pixels(this, 24));
                 int x = bounds.X + UiStyle.Pixels(this, 12);
-                int d = Math.Max(2, UiStyle.Pixels(this, 2));
+                int d = Math.Max(3, UiStyle.Pixels(this, 5));
                 using (var line = new SolidBrush(Color.FromArgb(235, UiStyle.Accent))) {
                     g.FillRectangle(line, x, y, lw, Math.Max(2, UiStyle.Pixels(this, 2)));
-                    g.FillRectangle(line, x, y - (d - 2) / 2, d, d);
-                    g.FillRectangle(line, x + lw - d, y - (d - 2) / 2, d, d);
+                    g.FillEllipse(line, x, y - (d - 2) / 2, d, d);
                 }
             }
         }
@@ -530,7 +916,7 @@ namespace AzLua {
 
             const float scale = 1.04f;
             int padding = UiStyle.Pixels(this, 16);
-            int radius = UiStyle.Pixels(this, 9);
+            int radius = UiStyle.Pixels(this, UiStyle.RowRadius);
             var card = new Rectangle(padding, padding, (int)Math.Round(source.Width * scale), (int)Math.Round(source.Height * scale));
             // 右移一小段，让浮层下方的插入线在列表左缘仍然可见。
             previewAnchor = new Point(card.X + (int)Math.Round((dragStart.X - source.X) * scale) - UiStyle.Pixels(this, 38),
@@ -552,12 +938,12 @@ namespace AzLua {
             int darkSpread = UiStyle.Pixels(this, 4);
             for (int spread = UiStyle.Pixels(this, 10); spread >= 0; spread--) {
                 using (var path = UiStyle.RoundedRect(Rectangle.Inflate(shadow, spread, spread), radius + spread))
-                using (var brush = new SolidBrush(Color.FromArgb(spread < darkSpread ? 14 : 5, UiStyle.TextMain)))
+                using (var brush = new SolidBrush(Color.FromArgb(spread < darkSpread ? 10 : 3, UiStyle.Shadow)))
                     graphics.FillPath(brush, path);
             }
             using (var path = UiStyle.RoundedRect(card, radius))
             using (var fill = new SolidBrush(UiStyle.CardBg))
-            using (var border = new Pen(Color.FromArgb(125, UiStyle.Accent))) {
+            using (var border = new Pen(UiStyle.Border)) {
                 graphics.FillPath(fill, path);
                 var contentBounds = new Rectangle(card.X + (card.Width - source.Width) / 2,
                     card.Y + (card.Height - source.Height) / 2, source.Width, source.Height);
@@ -581,18 +967,18 @@ namespace AzLua {
         }
 
         Rectangle CheckBoxBounds(Rectangle row) {
-            int cbSize = UiStyle.Pixels(this,20);
+            int cbSize = UiStyle.Pixels(this,18);
             return new Rectangle(row.X + UiStyle.Pixels(this,18), row.Y + (row.Height - cbSize) / 2, cbSize, cbSize);
         }
 
-        void DrawRowContent(Graphics g, ModRowItem row, Rectangle b) {
+        void DrawRowContent(Graphics g, ModRowItem row, Rectangle b, bool selected = false) {
             // 自定义圆角复选框
             var cbRect = CheckBoxBounds(b);
-            using (var cbPath = UiStyle.RoundedRect(cbRect, UiStyle.Pixels(this,5))) {
+            using (var cbPath = UiStyle.RoundedRect(cbRect, UiStyle.Pixels(this, UiStyle.SmallRadius))) {
                 if (row.Mod.Enabled) {
-                    using (var fill = new SolidBrush(UiStyle.Accent))
+                    using (var fill = new SolidBrush(UiStyle.AccentButton))
                         g.FillPath(fill, cbPath);
-                    using (var pen = new Pen(Color.White, 2f * g.DpiX / 96f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                    using (var pen = new Pen(UiStyle.OnAccent, 1.7f * g.DpiX / 96f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
                         g.DrawLines(pen, new[] {
                             new Point(cbRect.X + UiStyle.Pixels(this,5), cbRect.Y + UiStyle.Pixels(this,10)),
                             new Point(cbRect.X + UiStyle.Pixels(this,9), cbRect.Y + UiStyle.Pixels(this,14)),
@@ -600,39 +986,36 @@ namespace AzLua {
                         });
                     }
                 } else {
-                    using (var fill = new SolidBrush(Color.White))
+                    using (var fill = new SolidBrush(selected ? UiStyle.SelectedBg : UiStyle.CardBg))
                         g.FillPath(fill, cbPath);
-                    using (var pen = new Pen(Color.FromArgb(203, 213, 225), 1.5f))
+                    using (var pen = new Pen(UiStyle.Mix(UiStyle.Border, UiStyle.TextMuted, .45f), 1.15f))
                         g.DrawPath(pen, cbPath);
                 }
             }
 
             // 右侧状态胶囊
             string st = row.StatusText ?? "等待运行时";
-            Color pillBg = UiStyle.GraySoft, pillFg = UiStyle.TextMuted;
+            Color pillFg = UiStyle.TextMuted;
             if (row.RawState == "active" || row.RawState == "ready" || row.RawState == "running") {
-                pillBg = UiStyle.GreenSoft; pillFg = UiStyle.GreenText;
+                pillFg = UiStyle.GreenText;
             } else if (row.RawState == "failed" || row.RawState == "stop_failed" || row.RawState == "blocked") {
-                pillBg = UiStyle.RedSoft; pillFg = UiStyle.RedText;
+                pillFg = UiStyle.RedText;
             } else if (!String.IsNullOrEmpty(row.RawState) && row.RawState != "disabled") {
-                pillBg = UiStyle.AccentSoft; pillFg = UiStyle.Accent;
+                pillFg = UiStyle.AccentInk;
             }
             var stSize = TextRenderer.MeasureText(st, pillFont);
             int pillW = Math.Max(UiStyle.Pixels(this,68), stSize.Width + UiStyle.Pixels(this,18));
             int pillH = UiStyle.Pixels(this,24);
             var pillRect = new Rectangle(b.Right - pillW - UiStyle.Pixels(this,16), b.Y + (b.Height - pillH) / 2, pillW, pillH);
-            using (var pPath = UiStyle.RoundedRect(pillRect, pillH / 2))
-            using (var pBrush = new SolidBrush(pillBg))
-                g.FillPath(pBrush, pPath);
             TextRenderer.DrawText(g, st, pillFont, pillRect, pillFg,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 
             // 中间文字区
-            int textX = b.X + UiStyle.Pixels(this,52);
+            int textX = b.X + UiStyle.Pixels(this,49);
             int textW = Math.Max(UiStyle.Pixels(this,80), pillRect.X - textX - UiStyle.Pixels(this,12));
-            var titleRect = new Rectangle(textX, b.Y + UiStyle.Pixels(this,10), textW, UiStyle.Pixels(this,24));
-            var subRect = new Rectangle(textX, b.Y + UiStyle.Pixels(this,35), textW, UiStyle.Pixels(this,20));
-            TextRenderer.DrawText(g, row.Mod.Name, titleFont, titleRect, UiStyle.TextMain,
+            var titleRect = new Rectangle(textX, b.Y + UiStyle.Pixels(this,7), textW, UiStyle.Pixels(this,23));
+            var subRect = new Rectangle(textX, b.Y + UiStyle.Pixels(this,30), textW, UiStyle.Pixels(this,18));
+            TextRenderer.DrawText(g, row.Mod.Name, titleFont, titleRect, selected ? UiStyle.AccentInk : UiStyle.TextMain,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             string subText = row.Mod.Id + "  ·  v" + row.Mod.Version;
             TextRenderer.DrawText(g, subText, subFont, subRect, UiStyle.TextMuted,
@@ -767,21 +1150,26 @@ namespace AzLua {
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(UiStyle.S(580), UiStyle.S(326));
+            ClientSize = new Size(UiStyle.S(604), UiStyle.S(352));
             BackColor = UiStyle.CanvasBg;
             ForeColor = UiStyle.TextMain;
-            Font = new Font("Microsoft YaHei UI", 9.5f);
+            Font = new Font(UiStyle.FontFamily, 9.5f);
 
-            var card = new CardPanel { Location = new Point(UiStyle.S(18), UiStyle.S(16)), Size = new Size(UiStyle.S(544), UiStyle.S(136)), Padding = new Padding(UiStyle.S(16)) };
-            AddPathRow(card, UiStyle.S(16), "游戏 EXE", gameBox, initialGame);
-            AddPathRow(card, UiStyle.S(74), "启动器（选填）", launcherBox, initialLauncher);
+            var heading = new Label { Text = "设置与工具", Location = new Point(UiStyle.S(25), UiStyle.S(16)), AutoSize = true,
+                Font = new Font(UiStyle.FontFamily, 15f, FontStyle.Bold) };
+            Controls.Add(heading);
+            var card = new CardPanel { Location = new Point(UiStyle.S(18), UiStyle.S(52)), Size = new Size(UiStyle.S(568), UiStyle.S(116)),
+                Radius = UiStyle.DialogRadius, Padding = new Padding(UiStyle.S(16)) };
+            AddPathRow(card, UiStyle.S(17), "游戏 EXE", gameBox, initialGame);
+            AddPathRow(card, UiStyle.S(66), "启动器（选填）", launcherBox, initialLauncher);
             Controls.Add(card);
 
-            var toolCard = new CardPanel { Location = new Point(UiStyle.S(18), UiStyle.S(164)), Size = new Size(UiStyle.S(544), UiStyle.S(94)) };
+            var toolCard = new CardPanel { Location = new Point(UiStyle.S(18), UiStyle.S(181)), Size = new Size(UiStyle.S(568), UiStyle.S(95)),
+                Radius = UiStyle.DialogRadius };
             var toolTitle = new Label { Text = "维护与系统工具", Font = new Font(Font.FontFamily, 9f, FontStyle.Bold), ForeColor = UiStyle.TextSub, Location = new Point(UiStyle.S(16), UiStyle.S(12)), AutoSize = true, BackColor = UiStyle.CardBg };
             toolCard.Controls.Add(toolTitle);
 
-            var flow = new FlowLayoutPanel { Location = new Point(UiStyle.S(14), UiStyle.S(40)), Size = new Size(UiStyle.S(516), UiStyle.S(42)), BackColor = UiStyle.CardBg, WrapContents = false };
+            var flow = new FlowLayoutPanel { Location = new Point(UiStyle.S(14), UiStyle.S(39)), Size = new Size(UiStyle.S(540), UiStyle.S(42)), BackColor = UiStyle.CardBg, WrapContents = false };
             var checkBtn = MakeToolBtn("启动前自检", onCheck, false);
             gameBox.TextChanged += (s, e) => {
                 checkBtn.Enabled = String.Equals(GamePath, (initialGame ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
@@ -807,12 +1195,12 @@ namespace AzLua {
             toolCard.Controls.Add(flow);
             Controls.Add(toolCard);
 
-            var saveBtn = new SoftButton { Text = "保存设置", Location = new Point(UiStyle.S(366), UiStyle.S(272)), Size = new Size(UiStyle.S(98), UiStyle.S(36)), Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold) };
-            saveBtn.ApplyPalette(UiStyle.Accent, UiStyle.AccentHover, Color.White, false, Color.Empty);
+            var saveBtn = new SoftButton { Text = "保存设置", Location = new Point(UiStyle.S(488), UiStyle.S(292)), Size = new Size(UiStyle.S(98), UiStyle.S(36)), Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold) };
+            saveBtn.UsePrimary();
             saveBtn.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(saveBtn);
 
-            var cancelBtn = new SoftButton { Text = "关闭", Location = new Point(UiStyle.S(474), UiStyle.S(272)), Size = new Size(UiStyle.S(88), UiStyle.S(36)) };
+            var cancelBtn = new SoftButton { Text = "关闭", Location = new Point(UiStyle.S(390), UiStyle.S(292)), Size = new Size(UiStyle.S(88), UiStyle.S(36)) };
             cancelBtn.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(cancelBtn);
         }
@@ -820,14 +1208,10 @@ namespace AzLua {
         void AddPathRow(Control parent, int y, string label, TextBox box, string initial) {
             parent.Controls.Add(new Label { Text = label, Location = new Point(UiStyle.S(16), y + UiStyle.S(6)), Width = UiStyle.S(104), ForeColor = UiStyle.TextSub, BackColor = UiStyle.CardBg });
             box.Text = initial ?? "";
-            box.Location = new Point(UiStyle.S(124), y + UiStyle.S(4));
-            box.Width = UiStyle.S(322);
-            box.BackColor = UiStyle.CanvasBg;
-            box.ForeColor = UiStyle.TextMain;
-            box.BorderStyle = BorderStyle.FixedSingle;
-            parent.Controls.Add(box);
+            box.AccessibleName = label;
+            parent.Controls.Add(new InputSurface(box) { Location = new Point(UiStyle.S(124), y), Size = new Size(UiStyle.S(338), UiStyle.S(32)), BackColor = UiStyle.CardBg });
 
-            var browse = new SoftButton { Text = "浏览", Location = new Point(UiStyle.S(456), y), Size = new Size(UiStyle.S(70), UiStyle.S(30)) };
+            var browse = new SoftButton { Text = "浏览", Location = new Point(UiStyle.S(476), y), Size = new Size(UiStyle.S(72), UiStyle.S(32)) };
             browse.Click += (s, e) => {
                 using (var d = new OpenFileDialog { Filter = "程序|*.exe", CheckFileExists = true }) {
                     if (d.ShowDialog(this) == DialogResult.OK) box.Text = d.FileName;
@@ -839,8 +1223,8 @@ namespace AzLua {
         SoftButton MakeToolBtn(string text, Action action, bool danger) {
             var btn = new SoftButton { Text = text, Height = UiStyle.S(32), Margin = new Padding(0, 0, UiStyle.S(8), 0) };
             btn.FitWidth(72, 20);
-            if (danger) btn.ApplyPalette(UiStyle.RedSoft, Color.FromArgb(254, 202, 202), UiStyle.RedText, false, Color.Empty);
-            else btn.ApplyPalette(UiStyle.GraySoft, UiStyle.Border, UiStyle.TextMain, false, Color.Empty);
+            if (danger) btn.ApplyPalette(Color.Transparent, UiStyle.RedSoft, UiStyle.RedText, false, Color.Empty);
+            else btn.UseQuiet();
             btn.Click += (s, e) => { if (action != null) action(); };
             return btn;
         }
@@ -852,7 +1236,7 @@ namespace AzLua {
         Warning
     }
 
-    internal sealed class SoftMessageBox : Form {
+    internal sealed class SoftMessageBox : MonitorDpiForm {
         sealed class IconBadge : Control {
             readonly SoftMessageKind kind;
             public IconBadge(SoftMessageKind k) {
@@ -866,11 +1250,11 @@ namespace AzLua {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
                 Color bg = kind == SoftMessageKind.Success ? UiStyle.GreenSoft : (kind == SoftMessageKind.Warning ? UiStyle.AmberSoft : UiStyle.AccentSoft);
-                Color fg = kind == SoftMessageKind.Success ? UiStyle.GreenText : (kind == SoftMessageKind.Warning ? UiStyle.AmberText : UiStyle.Accent);
+                Color fg = kind == SoftMessageKind.Success ? UiStyle.GreenText : (kind == SoftMessageKind.Warning ? UiStyle.AmberText : UiStyle.AccentInk);
                 string glyph = kind == SoftMessageKind.Success ? "✓" : (kind == SoftMessageKind.Warning ? "!" : "i");
                 using (var b = new SolidBrush(bg))
                     g.FillEllipse(b, 0, 0, Width - 1, Height - 1);
-                using (var f = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold))
+                using (var f = new Font(UiStyle.FontFamily, 13f, FontStyle.Bold))
                     TextRenderer.DrawText(g, glyph, f, new Rectangle(0, 0, Width, Height), fg,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             }
@@ -884,7 +1268,7 @@ namespace AzLua {
             StartPosition = FormStartPosition.CenterParent;
             BackColor = UiStyle.CanvasBg;
             ForeColor = UiStyle.TextMain;
-            Font = new Font("Microsoft YaHei UI", 9.5f);
+            Font = new Font(UiStyle.FontFamily, 9.5f);
             KeyPreview = true;
             KeyDown += (s, e) => {
                 if (e.KeyCode == Keys.Escape) { DialogResult = string.IsNullOrEmpty(cancelText) ? DialogResult.OK : DialogResult.Cancel; Close(); }
@@ -897,7 +1281,7 @@ namespace AzLua {
             int cardH = Math.Max(UiStyle.S(92), measured.Height + UiStyle.S(44));
             ClientSize = new Size(w, cardH + UiStyle.S(76));
 
-            var card = new CardPanel { Location = new Point(UiStyle.S(16), UiStyle.S(14)), Size = new Size(w - UiStyle.S(32), cardH) };
+            var card = new CardPanel { Location = new Point(UiStyle.S(16), UiStyle.S(14)), Size = new Size(w - UiStyle.S(32), cardH), Radius = UiStyle.DialogRadius };
             var icon = new IconBadge(kind) { Location = new Point(UiStyle.S(18), UiStyle.S(22)) };
             card.Controls.Add(icon);
 
@@ -916,10 +1300,10 @@ namespace AzLua {
                 Text = okText,
                 Size = new Size(UiStyle.S(96), UiStyle.S(34)),
                 Location = new Point(w - UiStyle.S(112), cardH + UiStyle.S(26)),
-                Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold)
+                Font = new Font(UiStyle.FontFamily, 9.5f, FontStyle.Bold)
             };
-            if (danger) ok.ApplyPalette(UiStyle.RedText, Color.FromArgb(185, 28, 28), Color.White, false, Color.Empty);
-            else ok.ApplyPalette(UiStyle.Accent, UiStyle.AccentHover, Color.White, false, Color.Empty);
+            if (danger) ok.ApplyPalette(UiStyle.RedSolid, UiStyle.RedHover, UiStyle.OnAccent, false, Color.Empty);
+            else ok.UsePrimary();
             ok.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(ok);
 
@@ -928,9 +1312,9 @@ namespace AzLua {
                     Text = cancelText,
                     Size = new Size(UiStyle.S(84), UiStyle.S(34)),
                     Location = new Point(ok.Left - UiStyle.S(94), cardH + UiStyle.S(26)),
-                    Font = new Font("Microsoft YaHei UI", 9.5f)
+                    Font = new Font(UiStyle.FontFamily, 9.5f)
                 };
-                cancel.ApplyPalette(Color.White, UiStyle.HoverBg, UiStyle.TextMain, true, UiStyle.Border);
+                cancel.UseSecondary();
                 cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
                 Controls.Add(cancel);
             }

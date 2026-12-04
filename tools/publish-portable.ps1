@@ -47,7 +47,13 @@ try {
     $newline = if ($contents.Contains("`r`n")) { "`r`n" } else { "`n" }
     $entry = $marker + $newline * 2 + "### $tag" + $newline * 2 + ($Notes.Trim() -replace '\r?\n', $newline)
     [IO.File]::WriteAllText($readme, $contents.Replace($marker, $entry), $encoding)
-    Invoke-Checked git @('commit', '-m', "docs: record release $tag", '--', 'README.md')
+    $proxyHistory = Join-Path $PWD.Path 'manager\legacy-proxies.sha256'
+    $proxyHash = (Get-FileHash -LiteralPath 'proxy\build\xinput1_4.dll' -Algorithm SHA256).Hash.ToLowerInvariant()
+    $knownProxies = @([IO.File]::ReadAllLines($proxyHistory, $encoding))
+    if ($knownProxies -notcontains $proxyHash) {
+        [IO.File]::WriteAllLines($proxyHistory, [string[]]($knownProxies + $proxyHash), $encoding)
+    }
+    Invoke-Checked git @('commit', '-m', "chore: record release $tag", '--', 'README.md', 'manager/legacy-proxies.sha256')
     $commit = Invoke-Checked git @('rev-parse', 'HEAD')
     Invoke-Checked git @('push', "https://github.com/$repo.git", 'HEAD:refs/heads/main')
 
