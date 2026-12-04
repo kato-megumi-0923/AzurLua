@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)]
     [ValidateNotNullOrEmpty()]
     [string]$Notes
@@ -8,9 +8,17 @@ $ErrorActionPreference = 'Stop'
 $repo = 'kato-megumi-0923/AzurLua'
 
 function Invoke-Checked([string]$Command, [string[]]$Arguments) {
-    & $Command @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Command failed with exit code $LASTEXITCODE."
+    # git 会把换行符转换之类的提示写到 stderr，而脚本设了 ErrorActionPreference=Stop，
+    # 这些提示会被当成致命错误，把已经成功的命令判成失败。这里只看退出码，stdout 照常返回。
+    $modPrevious = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $modOutput = @(& $Command @Arguments 2>&1); $modCode = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $modPrevious }
+    foreach ($modLine in $modOutput) {
+        if ($modLine -is [string]) { $modLine } else { Write-Host $modLine }
+    }
+    if ($modCode -ne 0) {
+        throw "$Command failed with exit code $modCode."
     }
 }
 
