@@ -10,7 +10,7 @@ Name the ZIP `AzurLua-Portable-<version>-<yyyyMMdd-HHmmss>.zip` and the release 
 .\tools\publish-portable.ps1 -Notes '本次发布的更新说明'
 ```
 
-The script builds the manager and runtime, publishes the portable ZIP, and adds the same notes to the README changelog and the GitHub Release. It records the packaged proxy's SHA-256 so later builds recognize DLLs from earlier releases. Install mods separately.
+The script builds the manager and runtime and publishes the portable ZIP. Pass only the changes for the current release in `-Notes`. The script groups notes by packaging date in Asia/Shanghai and puts all notes for that day in the README and latest GitHub Release. It records the packaged proxy's SHA-256 so later builds recognize DLLs from earlier releases. Install mods separately.
 
 ## Preparing independent repositories
 

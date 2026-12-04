@@ -14,6 +14,41 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
     }
 }
 
+function Merge-DailyChangelog([string]$Contents, [string]$Tag, [string]$Notes) {
+    if ($Tag -notmatch '^v\d+\.\d+\.\d+-(\d{4})(\d{2})(\d{2})-\d{6}$') {
+        throw 'The release tag is missing its packaging date.'
+    }
+    $heading = "### $($Matches[1])-$($Matches[2])-$($Matches[3])"
+    $version = '`' + $Tag + '`'
+    $marker = '<!-- release-changelog -->'
+    if (-not $Contents.Contains($marker) -or $Contents.Contains($version)) {
+        throw 'README changelog is missing its marker or already contains this version.'
+    }
+
+    $newline = if ($Contents.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $blank = $newline * 2
+    $dailyNotes = $Notes.Trim() -replace '\r?\n', $newline
+    $dayLine = [regex]::Escape($heading)
+    $section = [regex]::Match($Contents,
+        ('(?ms)^' + $dayLine + '\r?\n\r?\n`v[^\r\n]+`\r?\n\r?\n(?<notes>.*?)(?=^### \d{4}-\d{2}-\d{2}\r?$|^</details>)'))
+    if ($section.Success) {
+        $previous = $section.Groups['notes'].Value.Trim()
+        if ($previous -eq $dailyNotes -or $previous.EndsWith($blank + $dailyNotes, [StringComparison]::Ordinal)) {
+            $dailyNotes = $previous
+        } else {
+            $dailyNotes = $previous + $blank + $dailyNotes
+        }
+        $Contents = $Contents.Remove($section.Index, $section.Length).Insert(
+            $section.Index, $heading + $blank + $version + $blank + $dailyNotes + $blank)
+    } else {
+        if ([regex]::IsMatch($Contents, '(?m)^' + $dayLine + '\r?$')) {
+            throw 'The existing daily changelog has an unexpected format.'
+        }
+        $Contents = $Contents.Replace($marker, $marker + $blank + $heading + $blank + $version + $blank + $dailyNotes)
+    }
+    return @{ Text = $Contents; Notes = $dailyNotes }
+}
+
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
 try {
     $commit = Invoke-Checked git @('rev-parse', 'HEAD')
@@ -40,13 +75,8 @@ try {
     $readme = Join-Path $PWD.Path 'README.md'
     $encoding = [Text.UTF8Encoding]::new($false)
     $contents = [IO.File]::ReadAllText($readme, $encoding)
-    $marker = '<!-- release-changelog -->'
-    if ($contents.IndexOf($marker) -lt 0 -or $contents.Contains("### $tag")) {
-        throw 'README changelog is missing its marker or already contains this version.'
-    }
-    $newline = if ($contents.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $entry = $marker + $newline * 2 + "### $tag" + $newline * 2 + ($Notes.Trim() -replace '\r?\n', $newline)
-    [IO.File]::WriteAllText($readme, $contents.Replace($marker, $entry), $encoding)
+    $changelog = Merge-DailyChangelog -Contents $contents -Tag $tag -Notes $Notes
+    [IO.File]::WriteAllText($readme, $changelog.Text, $encoding)
     $proxyHistory = Join-Path $PWD.Path 'manager\legacy-proxies.sha256'
     $proxyHash = (Get-FileHash -LiteralPath 'proxy\build\xinput1_4.dll' -Algorithm SHA256).Hash.ToLowerInvariant()
     $knownProxies = @([IO.File]::ReadAllLines($proxyHistory, $encoding))
@@ -58,7 +88,7 @@ try {
     Invoke-Checked git @('push', "https://github.com/$repo.git", 'HEAD:refs/heads/main')
 
     Invoke-Checked gh @('release', 'create', $tag, $zip, '--repo', $repo, '--target', $commit,
-        '--title', "AzurLua $tag", '--notes', "$Notes`n`nSHA-256: $hash", '--draft')
+        '--title', "AzurLua $tag", '--notes', "$($changelog.Notes)`n`nSHA-256: $hash", '--draft')
 
     $verification = Join-Path $output ('verify-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $verification | Out-Null
