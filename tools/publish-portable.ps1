@@ -14,11 +14,11 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
     }
 }
 
-function Merge-DailyChangelog([string]$Contents, [string]$Tag, [string]$Notes) {
-    if ($Tag -notmatch '^v\d+\.\d+\.\d+-(\d{4})(\d{2})(\d{2})-\d{6}$') {
-        throw 'The release tag is missing its packaging date.'
+function Merge-BatchChangelog([string]$Contents, [string]$Tag, [string]$Notes) {
+    if ($Tag -notmatch '^v(\d+\.\d+\.\d+-r[1-9]\d*)-\d{8}-\d{6}$') {
+        throw 'The release tag is missing its batch or packaging timestamp.'
     }
-    $heading = "### $($Matches[1])-$($Matches[2])-$($Matches[3])"
+    $heading = "### $($Matches[1])"
     $version = '`' + $Tag + '`'
     $marker = '<!-- release-changelog -->'
     if (-not $Contents.Contains($marker) -or $Contents.Contains($version)) {
@@ -27,26 +27,26 @@ function Merge-DailyChangelog([string]$Contents, [string]$Tag, [string]$Notes) {
 
     $newline = if ($Contents.Contains("`r`n")) { "`r`n" } else { "`n" }
     $blank = $newline * 2
-    $dailyNotes = $Notes.Trim() -replace '\r?\n', $newline
-    $dayLine = [regex]::Escape($heading)
+    $batchNotes = $Notes.Trim() -replace '\r?\n', $newline
+    $batchLine = [regex]::Escape($heading)
     $section = [regex]::Match($Contents,
-        ('(?ms)^' + $dayLine + '\r?\n\r?\n`v[^\r\n]+`\r?\n\r?\n(?<notes>.*?)(?=^### \d{4}-\d{2}-\d{2}\r?$|^</details>)'))
+        ('(?ms)^' + $batchLine + '\r?\n\r?\n`v[^\r\n]+`\r?\n\r?\n(?<notes>.*?)(?=^### \d+\.\d+\.\d+-r[1-9]\d*\r?$|^</details>)'))
     if ($section.Success) {
         $previous = $section.Groups['notes'].Value.Trim()
-        if ($previous -eq $dailyNotes -or $previous.EndsWith($blank + $dailyNotes, [StringComparison]::Ordinal)) {
-            $dailyNotes = $previous
+        if ($previous -eq $batchNotes -or $previous.EndsWith($blank + $batchNotes, [StringComparison]::Ordinal)) {
+            $batchNotes = $previous
         } else {
-            $dailyNotes = $previous + $blank + $dailyNotes
+            $batchNotes = $previous + $blank + $batchNotes
         }
         $Contents = $Contents.Remove($section.Index, $section.Length).Insert(
-            $section.Index, $heading + $blank + $version + $blank + $dailyNotes + $blank)
+            $section.Index, $heading + $blank + $version + $blank + $batchNotes + $blank)
     } else {
-        if ([regex]::IsMatch($Contents, '(?m)^' + $dayLine + '\r?$')) {
-            throw 'The existing daily changelog has an unexpected format.'
+        if ([regex]::IsMatch($Contents, '(?m)^' + $batchLine + '\r?$')) {
+            throw 'The existing batch changelog has an unexpected format.'
         }
-        $Contents = $Contents.Replace($marker, $marker + $blank + $heading + $blank + $version + $blank + $dailyNotes)
+        $Contents = $Contents.Replace($marker, $marker + $blank + $heading + $blank + $version + $blank + $batchNotes)
     }
-    return @{ Text = $Contents; Notes = $dailyNotes }
+    return @{ Text = $Contents; Notes = $batchNotes }
 }
 
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')
@@ -65,8 +65,8 @@ try {
     $packageOutput | Write-Host
     $zip = ($packageOutput | Where-Object { $_ -like 'PORTABLE_ZIP=*' }) -replace '^PORTABLE_ZIP=', ''
     $asset = [IO.Path]::GetFileName($zip)
-    if ($asset -notmatch '^AzurLua-Portable-(\d+\.\d+\.\d+-\d{8}-\d{6})\.zip$') {
-        throw 'The portable build did not return a timestamped archive.'
+    if ($asset -notmatch '^AzurLua-Portable-(\d+\.\d+\.\d+-r[1-9]\d*-\d{8}-\d{6})\.zip$') {
+        throw 'The portable build did not return a timestamped batch archive.'
     }
     $tag = 'v' + $Matches[1]
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -75,7 +75,7 @@ try {
     $readme = Join-Path $PWD.Path 'README.md'
     $encoding = [Text.UTF8Encoding]::new($false)
     $contents = [IO.File]::ReadAllText($readme, $encoding)
-    $changelog = Merge-DailyChangelog -Contents $contents -Tag $tag -Notes $Notes
+    $changelog = Merge-BatchChangelog -Contents $contents -Tag $tag -Notes $Notes
     [IO.File]::WriteAllText($readme, $changelog.Text, $encoding)
     $proxyHistory = Join-Path $PWD.Path 'manager\legacy-proxies.sha256'
     $proxyHash = (Get-FileHash -LiteralPath 'proxy\build\xinput1_4.dll' -Algorithm SHA256).Hash.ToLowerInvariant()

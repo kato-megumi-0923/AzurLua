@@ -20,9 +20,12 @@ DIST_EXE = REPO / 'dist' / 'AzurLuaModManager.exe'
 version_header = (REPO / 'native' / 'version.hpp').read_text(encoding='ascii')
 host_version = re.search(r'AZURLUA_HOST_VERSION "([0-9.]+)"', version_header).group(1)
 build_version = re.search(r'AZURLUA_BUILD_VERSION "([0-9.]+)"', version_header).group(1)
+release_batch = (REPO / 'RELEASE_BATCH').read_text(encoding='ascii').strip()
+if not re.fullmatch(r'r[1-9][0-9]*', release_batch):
+    raise SystemExit('RELEASE_BATCH must contain a batch number such as r1.')
 runtime_name = f'AzurLuaHost.{host_version}.dll'
 package_timestamp = datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d-%H%M%S')
-package_version = f'{build_version}-{package_timestamp}'
+package_version = f'{build_version}-{release_batch}-{package_timestamp}'
 OUT_ZIP = OUT_DIR / f'AzurLua-Portable-{package_version}.zip'
 
 # 便携包的所有二进制都取自本次 build.ps1 的产物与仓库源码，不再依赖任何已部署目录。

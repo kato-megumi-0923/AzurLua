@@ -4,13 +4,15 @@
 
 Keep one published GitHub Release for AzurLua. Publish the new release after verifying the uploaded ZIP by SHA-256, then delete the previous release. Retain historical Git tags.
 
-Name the ZIP `AzurLua-Portable-<version>-<yyyyMMdd-HHmmss>.zip` and the release tag `v<version>-<yyyyMMdd-HHmmss>`. Use the packaging time in Asia/Shanghai (UTC+8). Run the release script from a clean `main` branch synced with GitHub.
+The upstream version comes from `native/version.hpp`. The maintenance batch comes from `RELEASE_BATCH`, starting with `r1`. Change the batch only when the maintainer explicitly starts the next one. Builds and releases reuse the current batch even across dates.
+
+Name the ZIP `AzurLua-Portable-<version>-<batch>-<yyyyMMdd-HHmmss>.zip` and the release tag `v<version>-<batch>-<yyyyMMdd-HHmmss>`. Use the packaging time in Asia/Shanghai (UTC+8). Run the release script from a clean `main` branch synced with GitHub.
 
 ```powershell
 .\tools\publish-portable.ps1 -Notes '本次发布的更新说明'
 ```
 
-The script builds the manager and runtime and publishes the portable ZIP. Pass only the changes for the current release in `-Notes`. The script groups notes by packaging date in Asia/Shanghai and puts all notes for that day in the README and latest GitHub Release. It records the packaged proxy's SHA-256 so later builds recognize DLLs from earlier releases. Install mods separately.
+The script builds the manager and runtime and publishes the portable ZIP. Pass only the changes for the current release in `-Notes`. The README shows one section per version and batch, with the latest package tag. The published Release includes all notes for its batch. The script records the packaged proxy's SHA-256 so later builds recognize DLLs from earlier releases. Install mods separately.
 
 ## Preparing independent repositories
 
@@ -18,7 +20,7 @@ Upload each prepared source directory to a separate GitHub repository. The prepa
 
 | Repository | Release tag | Contents |
 |---|---|---|
-| AzurLua | `v<version>-<yyyyMMdd-HHmmss>` | Portable loader, EXE manager, proxy and usage documentation |
+| AzurLua | `v<version>-<batch>-<yyyyMMdd-HHmmss>` | Portable loader, EXE manager, proxy and usage documentation |
 | AzurLua-TrialParty | v0.3.4 | Only trial.party |
 | AzurLua-FirstPerson | v0.1.0 | Only camera.firstperson; default F7 |
 | AzurLua-NoFade | v0.1.2 | Only camera.nofade |
