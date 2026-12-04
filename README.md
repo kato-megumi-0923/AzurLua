@@ -28,7 +28,7 @@ The **AzurLua repository and installer contain no mods**. Mod sources and ZIP re
 
 `v0.2.19-20261205-002949`
 
-- 管理器采用 Cloudy 风格，更新配色、圆角控件和过渡动效，跟随 Windows 的浅色、深色和动画设置。
+- 管理器采用 MyGo 风格，更新配色、圆角控件和过渡动效，跟随 Windows 的浅色、深色和动画设置。
 - 输入框取消红色焦点描边，按钮和开关改用中性焦点提示。
 - 新增「修复注入」，可恢复缺失的代理和引导配置。替换已确认的 AzurLua 安装中的旧 DLL 前会备份原文件。
 - 启动游戏后的管理员权限交接保留窗口状态和任务栏图标，后台交接不会抢焦点。
@@ -51,7 +51,7 @@ The **AzurLua repository and installer contain no mods**. Mod sources and ZIP re
 
 ## 本分支更新内容
 
-1. **Cloudy 风格界面与高 DPI 支持**
+1. **MyGo 风格界面与高 DPI 支持**
    - 使用暖红强调色、圆角列表、胶囊按钮和开关。界面跟随 Windows 的浅色或深色外观，悬停、按压和弹窗过渡遵循系统动画开关。
    - 启用 Per-Monitor V2 高 DPI 感知，高分屏下字体、边框与圆角按原生像素清晰渲染。
    - 左列表和右详情组成双栏。路径配置、自检、快捷键、接入启动器、日志与卸载集中在「设置与工具」。
