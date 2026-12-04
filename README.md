@@ -1,21 +1,26 @@
 # AzurLua
 
+AzurLua 是《蓝色星原》的 Windows x64 Lua 模组加载器和图形管理器。你可以在管理器里导入、配置、启停和重载模组，也可以通过在线目录获取已收录的模组。
+
+[下载 Windows x64 绿色版](https://github.com/kato-megumi-0923/AzurLua/releases/latest)
+
 > [!WARNING]
-> **重要免责声明 / IMPORTANT DISCLAIMER**
+> **这是非官方学习研究项目。** 使用第三方加载器可能引起账号限制、游戏崩溃、配置或存档损坏。使用前请了解游戏服务条款并备份重要数据。详见[完整免责声明 / Full disclaimer](DISCLAIMER.md)。
 >
-> **本项目仅用于学习、研究与技术交流，为非官方项目。使用风险由使用者自行承担。**
->
-> 风险包括但不限于：**账号警告、限制或封禁，游戏崩溃、卡顿或无法启动，进度、配置或文件损坏与丢失，模组冲突、版本不兼容，以及由此产生的其他损失。**
->
-> 作者及维护者不保证项目的安全性、稳定性、兼容性或持续可用性；在适用法律允许的最大范围内，**不对上述后果及相关损失承担责任**。使用前请自行了解并遵守适用法律、游戏用户协议及平台规则，备份重要数据。
->
-> **Educational and research purposes only. Unofficial project; use at your own risk. No warranty or liability to the fullest extent permitted by applicable law.** See [完整免责声明 / Full disclaimer](DISCLAIMER.md).
+> Educational and research purposes only. Unofficial project. Use at your own risk.
 
-**Lua mod loader and EXE manager for Azur Promilia, with an optional online mod catalog.**
+## 快速开始
 
-Author: **horizon8964** · Version **0.2.19** · Windows x64 · [MIT](LICENSE)
+1. 下载绿色版 ZIP，解压到独立目录，运行 `AzurLuaModManager.exe`。
+2. 打开「设置」，选择游戏本体 `AzurPromilia.exe`。如果要通过管理器启动游戏，也可以在这里选择官方启动器。点击「保存设置」。
+3. 用「获取模组」浏览在线目录，或用「导入 ZIP」安装已有的模组包。绿色包里的管理器和运行时可独立使用，模组单独获取。
+4. 勾选需要启用的模组。游戏关闭时，点击「切为注入模式」，然后从主界面打开启动器。
 
-The **AzurLua repository and installer contain no mods**. Mod sources and ZIP releases belong in each mod’s separate repository. Install optional mods separately as ZIP files. The manager remains a standalone Windows EXE and supports enabling, disabling, importing, configuring and safely reloading Lua modules.
+## 日常操作
+
+- **模组管理**：用搜索定位模组，在右侧查看状态、打开配置或重载。清空搜索框后可拖动排序，也可以选中模组按 `Ctrl+↑/↓`。顺序会保存。
+- **切换和修复注入**：退出游戏后，可在主界面切回纯净模式，或用「修复注入」恢复缺失的代理与引导配置。修复确认属于 AzurLua 的安装时，会在替换旧 DLL 前备份原文件。
+- **窗口与诊断**：在「设置与工具」里配置唤出快捷键、运行启动前自检或查看日志。安装器版本请使用安装目录中的 `Uninstall.exe` 卸载。使用绿色版时，先切回纯净模式，再移除解压目录。
 
 ## 版本更新日志
 
@@ -37,27 +42,10 @@ The **AzurLua repository and installer contain no mods**. Mod sources and ZIP re
 
 </details>
 
-## Fork 说明
+## 项目来源与开发资料
 
-本仓库 Fork 自原作者 **horizon8964** 的官方项目：[horizon8964/AzurLua](https://github.com/horizon8964/AzurLua)（基于 `v0.2.19`），原项目核心代码与版权归原作者所有，继续遵循原项目 [MIT](LICENSE) 开源协议。
+本项目基于 **horizon8964** 的 [AzurLua v0.2.19](https://github.com/horizon8964/AzurLua/tree/v0.2.19) 继续维护。原项目版权与署名沿用，代码依照 [MIT 许可](LICENSE)发布。
 
-## 本分支更新内容
-
-1. **MyGo 风格界面与高 DPI 支持**
-   - 使用暖红强调色、圆角列表、胶囊按钮和开关。界面跟随 Windows 的浅色或深色外观，悬停、按压和弹窗过渡遵循系统动画开关。
-   - 启用 Per-Monitor V2 高 DPI 感知，高分屏下字体、边框与圆角按原生像素清晰渲染。
-   - 左列表和右详情组成双栏。路径配置、自检、快捷键、接入启动器、日志与卸载集中在「设置与工具」。
-2. **纯净模式 / 注入模式一键切换**
-   - 顶部状态卡片实时展示当前状态（`● 纯净模式` / `● 注入模式` / `● 代理文件不完整`）与运行时连接信息。
-   - **切为纯净模式**：确认游戏目录中的文件属于 AzurLua 后移除代理 DLL 与引导 INI，并在运行时目录的 `proxy_stash/` 保留可恢复的代理 DLL。纯净模式下，自检会提示如何重新启用注入。
-   - **切为注入模式**：从 `proxy_stash/` 放回代理 DLL，并写入指向当前管理器的引导配置。
-   - **启动前自检**：游戏关闭时可识别已知版本的 AzurLua 代理，备份旧引导配置并修复运行时路径。引导配置按 Windows INI 接口支持的 UTF-16 LE 编码写入，可使用中文路径。
-   - **修复注入**：主界面可恢复缺失的代理、重建或重新绑定引导配置。在已确认的 AzurLua 安装里，替换未通过校验的 DLL 前会备份原文件。
-   - 切换和修复前会检测游戏进程。
-3. **窗口置顶开关（点击高亮）**
-   - 取消打开或按快捷键呼出管理器时的默认强制置顶。
-   - 右上角新增 **窗口置顶** 按钮，点击后高亮显示为 `★ 已置顶` 并置顶窗口，再次点击即可取消置顶。
-4. **AzurLua 红色标识**
-   - 主界面、窗口栏和托盘使用同一枚圆角 M 标识。
-5. **管理器快捷编译脚本**
-   - 新增 [build-manager.ps1](build-manager.ps1)，使用系统自带的 .NET Framework 4.x `csc.exe` 即可单独编译 `AzurLuaModManager.exe`，无需安装 Visual Studio C++ 构建工具。
+- [模组目录和打包说明](docs/MODS.md)
+- [Lua 模组 API](docs/MODULE-API.md)与[模组配置界面](docs/MOD-CONFIG-UI.md)
+- [管理器本地编译脚本](build-manager.ps1)
