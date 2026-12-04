@@ -17,18 +17,6 @@ Author: **horizon8964** · Version **0.2.19** · Windows x64 · [MIT](LICENSE)
 
 The **AzurLua repository and installer contain no mods**. Mod sources and ZIP releases belong in each mod’s separate repository. Install optional mods separately as ZIP files. The manager remains a standalone Windows EXE and supports enabling, disabling, importing, configuring and safely reloading Lua modules.
 
-## 绿色版发布规则
-
-AzurLua 的 GitHub Releases 始终只保留最新一条已发布的绿色版。先上传新包，下载核对 SHA-256 并确认新 Release 已发布，然后删除上一条 Release，保留历史 Git 标签。
-
-绿色包名使用 `AzurLua-Portable-<版本>-<yyyyMMdd-HHmmss>.zip`，Release 标签使用 `v<版本>-<yyyyMMdd-HHmmss>`。时间戳取打包时的北京时间（UTC+8）。从与 GitHub 同步的干净 `main` 分支执行以下脚本，自动构建、验证、发布并清理旧 Release。
-
-```powershell
-.\tools\publish-portable.ps1 -Notes '本次发布的更新说明'
-```
-
-脚本会把 `-Notes` 同时写入 README 的版本更新日志和 GitHub Release。发布包包含管理器和运行时，模组从独立仓库获取。
-
 ## 版本更新日志
 
 <!-- release-changelog -->
