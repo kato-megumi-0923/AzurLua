@@ -8,7 +8,7 @@ bool Game::connect() {
     assembly = GetModuleHandleW(L"GameAssembly.dll"); if (!assembly) return false;
 #define API(member, symbol) member = reinterpret_cast<decltype(member)>(GetProcAddress(assembly, symbol)); if (!member) throw std::runtime_error("Missing " symbol)
 // 老版本运行库可能没有这些导出，缺了就退回到旧路径，不影响启动。
-#define OPTIONAL(member, symbol) member = reinterpret_cast<decltype(member)>(GetProcAddress(assembly, symbol))
+#define OPT_API(member, symbol) member = reinterpret_cast<decltype(member)>(GetProcAddress(assembly, symbol))
     API(domain_get,"il2cpp_domain_get"); API(thread_attach,"il2cpp_thread_attach"); API(thread_detach,"il2cpp_thread_detach");
     API(domain_assemblies,"il2cpp_domain_get_assemblies"); API(assembly_image,"il2cpp_assembly_get_image");
     API(image_name,"il2cpp_image_get_name"); API(image_class_count,"il2cpp_image_get_class_count"); API(image_class,"il2cpp_image_get_class");
@@ -17,7 +17,7 @@ bool Game::connect() {
     API(enum_base,"il2cpp_class_enum_basetype"); API(class_type,"il2cpp_class_get_type"); API(class_from_type,"il2cpp_class_from_type");
     API(class_methods,"il2cpp_class_get_methods"); API(class_fields,"il2cpp_class_get_fields"); API(class_field,"il2cpp_class_get_field_from_name");
     API(field_name,"il2cpp_field_get_name"); API(field_type,"il2cpp_field_get_type"); API(field_flags,"il2cpp_field_get_flags");
-    API(field_object,"il2cpp_field_get_value_object"); API(field_set,"il2cpp_field_set_value");OPTIONAL(field_offset,"il2cpp_field_get_offset");OPTIONAL(gc_wbarrier,"il2cpp_gc_wbarrier_set_field"); API(field_static_set,"il2cpp_field_static_set_value");
+    API(field_object,"il2cpp_field_get_value_object"); API(field_set,"il2cpp_field_set_value");OPT_API(field_offset,"il2cpp_field_get_offset");OPT_API(gc_wbarrier,"il2cpp_gc_wbarrier_set_field"); API(field_static_set,"il2cpp_field_static_set_value");
     API(method_name,"il2cpp_method_get_name"); API(method_flags,"il2cpp_method_get_flags"); API(method_count,"il2cpp_method_get_param_count");
     API(method_param,"il2cpp_method_get_param"); API(method_return,"il2cpp_method_get_return_type"); API(method_class,"il2cpp_method_get_class");
     API(type_name,"il2cpp_type_get_name"); API(type_kind,"il2cpp_type_get_type"); API(type_byref,"il2cpp_type_is_byref"); API(free_memory,"il2cpp_free");
@@ -26,6 +26,7 @@ bool Game::connect() {
     API(root_new,"il2cpp_gchandle_new"); API(root_target,"il2cpp_gchandle_get_target"); API(root_free,"il2cpp_gchandle_free");
     API(format_exception,"il2cpp_format_exception");
 #undef API
+#undef OPT_API
     return domain_get() != nullptr;
 }
 std::string Game::type(const void* value) const {
