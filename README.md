@@ -19,6 +19,9 @@ The **AzurLua repository and installer contain no mods**. Mod sources and ZIP re
 
 ## 版本更新日志
 
+<details>
+<summary>展开更新日志</summary>
+
 <!-- release-changelog -->
 
 ### v0.2.19-20261204-233946
@@ -27,6 +30,8 @@ The **AzurLua repository and installer contain no mods**. Mod sources and ZIP re
 - 统一浮动卡片与列表的字体渲染，减少鼠标划过模组行时的重绘闪烁。
 - 改进管理器提权失败时的回退行为，并记录启动和退出诊断日志。
 - 发布 Windows x64 绿色包，解压后即可打开管理器。模组可按需单独导入。
+
+</details>
 
 ## Fork 说明
 
