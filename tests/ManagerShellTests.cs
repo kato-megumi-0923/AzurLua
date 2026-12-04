@@ -1,4 +1,4 @@
-using System;using System.Collections.Generic;using System.IO;using System.Linq;using System.Runtime.InteropServices;using System.Windows.Forms;using AzLua;
+﻿using System;using System.Collections.Generic;using System.IO;using System.Linq;using System.Runtime.InteropServices;using System.Windows.Forms;using AzLua;
 class ManagerShellTests {
  [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr FindWindow(string className,string caption);
@@ -101,6 +101,9 @@ class ManagerShellTests {
  }
  [STAThread]static int Main(string[] args){try{
   Application.EnableVisualStyles();string root=Path.GetFullPath(args[0]);var store=new Store(root);
+  // UI 线程上的未处理异常默认会弹模态框，测试会一直卡在那里；改成落盘后立即失败。
+  Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+  Application.ThreadException+=(s,e)=>{try{Directory.CreateDirectory(args[0]);File.WriteAllText(Path.Combine(args[0],"thread.txt"),e.Exception.ToString());}catch{}Environment.Exit(3);};
   Check(store.Config.ManagerHotkey.key==45&&store.Config.ManagerHotkeyEnabled,"Default shortcut is not Insert");
   using(var dialog=new SettingsDialog(@"C:\Current\Game.exe","",null,null,null,null,null)){
    var check=Descendants(dialog).OfType<SoftButton>().Single(x=>x.Text=="启动前自检");

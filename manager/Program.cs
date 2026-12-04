@@ -228,12 +228,26 @@ namespace AzLua {
             return b;
         }
 
-        static void FitReaderScrollBar(TextBox reader){
+        readonly HashSet<TextBox> fittingReaders=new HashSet<TextBox>();
+        void FitReaderScrollBar(TextBox reader){
+            if(reader.IsDisposed||!reader.IsHandleCreated)return;
+            if(fittingReaders.Contains(reader))return;
             if(reader.Width<=0||reader.Height<=0)return;
-            var available=new Size(Math.Max(1,reader.Width-6),int.MaxValue);
+            // 滚动条会占用宽度：按"最终会用的宽度"来量，否则加/去滚动条会让文本换行数来回变化。
+            int reserved=reader.ScrollBars==ScrollBars.Vertical?SystemInformation.VerticalScrollBarWidth:0;
+            var available=new Size(Math.Max(1,reader.Width-reserved-6),int.MaxValue);
             var measured=TextRenderer.MeasureText(reader.Text,reader.Font,available,
                 TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix);
-            reader.ScrollBars=measured.Height>reader.Height-4?ScrollBars.Vertical:ScrollBars.None;
+            var wanted=measured.Height>reader.Height-4?ScrollBars.Vertical:ScrollBars.None;
+            if(reader.ScrollBars==wanted)return;
+            // ScrollBars 的 setter 会重建窗口句柄，不能留在 SizeChanged（UpdateBounds 内部）里同步改，
+            // 否则会撞上"创建窗口句柄时出错"；也不允许由此产生的尺寸变化再次触发本方法，否则来回震荡。
+            reader.BeginInvoke(new Action(()=>{
+                if(reader.IsDisposed||!reader.IsHandleCreated||reader.ScrollBars==wanted)return;
+                fittingReaders.Add(reader);
+                try{reader.ScrollBars=wanted;}
+                finally{fittingReaders.Remove(reader);}
+            }));
         }
 
         void LaunchGame(){
@@ -756,6 +770,21 @@ namespace AzLua {
         [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDPIAware();
         internal static void EnableHighDpi(){try{if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return;}catch{}try{SetProcessDPIAware();}catch{}}
         [STAThread]static void Main(string[] args){
+        // 维护用：把界面里那枚品牌徽标导出成多尺寸 PNG，再合成 exe 图标（app.ico），
+        // 保证任务栏/资源管理器的图标和界面内一致。
+        if(args.Length>=2&&args[0]=="--icon"){
+            string folder=args[1];Directory.CreateDirectory(folder);
+            foreach(int size in new[]{16,20,24,32,40,48,64,128,256}){
+                using(var bitmap=new Bitmap(size,size,System.Drawing.Imaging.PixelFormat.Format32bppArgb)){
+                    using(var graphics=Graphics.FromImage(bitmap)){
+                        graphics.Clear(Color.Transparent);
+                        BrandMark.Draw(graphics,size-1,Math.Max(2,(int)Math.Round((size-1)*0.235)));
+                    }
+                    bitmap.Save(Path.Combine(folder,"mark-"+size+".png"),System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            return;
+        }
         if(args.Length>0&&args[0]=="--exit"){
             try{Environment.ExitCode=ManagerShell.RequestExit(args.Length>1?args[1]:AppDomain.CurrentDomain.BaseDirectory)?0:1;}
             catch(Exception e){Diag.Log("Exit request failed: "+e);Environment.ExitCode=1;}
