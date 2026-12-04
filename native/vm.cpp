@@ -9,7 +9,14 @@ void budget(lua_State* l,lua_Debug*) { if(GetTickCount64()>vm(l).deadline)luaL_e
 int host_log(lua_State* l) { const char* id=luaL_checkstring(l,1);const char* text=luaL_checkstring(l,2);vm(l).log(id,text);return 0; }
 int host_report(lua_State* l) { const char* id=luaL_checkstring(l,1);const char* state=luaL_checkstring(l,2);const char* message=luaL_optstring(l,3,"");vm(l).statuses[id]={state,message};return 0; }
 int host_registry_body(lua_State* l) {
-    auto& v=vm(l);v.registry=discover(v.root,v.manifest_cache);lua_newtable(l);int index=0;
+    auto& v=vm(l);const auto began=GetTickCount64();ManifestErrors errors;
+    v.registry=discover(v.root,v.manifest_cache,errors);
+    for(const auto& [directory,message]:errors){
+        auto previous=v.manifest_errors.find(directory);
+        if(previous==v.manifest_errors.end()||previous->second!=message)
+            v.log("registry",utf8(directory.filename().wstring(),0)+": "+message);
+    }
+    v.manifest_errors.swap(errors);lua_newtable(l);int index=0;
     for(const auto& m:v.registry) {
         lua_newtable(l);
         for(auto pair:{std::pair{"id",m.id},std::pair{"name",m.name},std::pair{"version",m.version},std::pair{"entry",m.entry}}) {
@@ -17,7 +24,16 @@ int host_registry_body(lua_State* l) {
         }
         lua_pushboolean(l,m.enabled);lua_setfield(l,-2,"enabled");lua_newtable(l);int dep=0;
         for(auto& d:m.depends){lua_pushstring(l,d.c_str());lua_rawseti(l,-2,++dep);}lua_setfield(l,-2,"depends");lua_rawseti(l,-2,++index);
-    }return 1;
+    }v.deadline+=GetTickCount64()-began;return 1;
+}
+int host_invoke(lua_State* l) {
+    auto& v=vm(l);const int arguments=lua_gettop(l)-1;
+    if(arguments<0)return luaL_error(l,"Expected callable");
+    const auto outer=v.deadline,began=GetTickCount64();
+    v.deadline=began+100;
+    const int result=lua_pcall(l,arguments,LUA_MULTRET,0);
+    v.deadline=outer+(GetTickCount64()-began);
+    lua_pushboolean(l,result==LUA_OK);lua_insert(l,1);return lua_gettop(l);
 }
 const Manifest& owner(VM& v,const char* id) { for(auto& m:v.registry)if(m.id==id)return m;throw std::runtime_error("Unknown mod owner"); }
 int host_read_body(lua_State* l) {
@@ -84,7 +100,7 @@ void VM::start() {
     lua_sethook(lua,budget,LUA_MASKCOUNT,10000);game.bind(lua);lua_newtable(lua);
 #define HOST(name,func) lua_pushcfunction(lua,func);lua_setfield(lua,-2,name)
     HOST("log",host_log);HOST("report",host_report);HOST("registry",safe<host_registry_body>);HOST("read",safe<host_read_body>);
-    HOST("write_state",safe<host_state_body>);HOST("config",safe<host_config_body>);HOST("key_down",host_key);
+    HOST("write_state",safe<host_state_body>);HOST("config",safe<host_config_body>);HOST("key_down",host_key);HOST("invoke",host_invoke);
 #undef HOST
     lua_setglobal(lua,"__AZML_HOST");
     if(!execute(read(root/L"runtime"/L"bootstrap.lua"),"@azlua/bootstrap"))throw std::runtime_error("Lua lifecycle bootstrap failed");

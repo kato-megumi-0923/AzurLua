@@ -112,7 +112,7 @@ void push_object(lua_State* l, void* obj) {
         case 11: { auto value = *static_cast<uint64_t*>(data); if (value > INT64_MAX) throw std::runtime_error("UInt64 exceeds Lua integer range"); lua_pushinteger(l, value); return; }
         case 12: lua_pushnumber(l, *static_cast<float*>(data)); return;
         case 13: lua_pushnumber(l, *static_cast<double*>(data)); return;
-        case 14: { auto text = utf8(std::wstring_view(game.string_chars(obj), game.string_length(obj))); lua_pushlstring(l, text.data(), text.size()); return; }
+        case 14: { auto text = utf8(std::wstring_view(game.string_chars(obj), game.string_length(obj)), 0); lua_pushlstring(l, text.data(), text.size()); return; }
         default: break;
     }
     uint32_t handle = game.root_new(obj, false); if (!handle) throw std::runtime_error("Managed GC rooting failed");
@@ -166,9 +166,9 @@ int reflection_type(lua_State* l) {
     if(!get_object)throw std::runtime_error("Managed reflection type export unavailable");
     push_object(l,get_object(game.class_type(c)));return 1;
 }
-const void* resolve(lua_State* l, void* c, const char* name, int sig) {
+const void* resolve(lua_State* l, void* c, const char* name, int sig, int levels = 32) {
     luaL_checktype(l,sig,LUA_TTABLE); size_t count = lua_rawlen(l,sig);
-    for (int level=0;c && level<32;++level,c=game.class_parent(c)) {
+    for (int level=0;c && level<levels;++level) {
         void* it=nullptr; const void* found=nullptr;
         while (auto m=game.class_methods(c,&it)) {
             if (std::strcmp(game.method_name(m),name) || game.method_count(m)!=count) continue;
@@ -176,6 +176,7 @@ const void* resolve(lua_State* l, void* c, const char* name, int sig) {
             for (uint32_t i=0;i<count;++i) { lua_rawgeti(l,sig,i+1); auto wanted=lua_tostring(l,-1); if (!wanted || game.type(game.method_param(m,i))!=wanted) equal=false;lua_pop(l,1); }
             if (equal) { if(found)throw std::runtime_error("Ambiguous method signature");found=m; }
         } if(found)return found;
+        if(level+1<levels)c=game.class_parent(c);
     } throw std::runtime_error(std::string("Method signature unavailable: ")+name);
 }
 struct Arg { uint64_t bits = 0; double real = 0; float single = 0; void* ref = nullptr; uint32_t root = 0; ~Arg(){if(root)game.root_free(root);} };
@@ -187,7 +188,7 @@ void* argument(lua_State* l, int at, const void* type, Arg& out) {
         if(kind==2) { if(!lua_isboolean(l,at))throw std::runtime_error("Expected boolean");out.bits=lua_toboolean(l,at); }
         else {
             int valid=0; auto integer=lua_tointegerx(l,at,&valid); if(!valid)throw std::runtime_error("Expected integer");
-            int width=kind<=5?8:kind<=7?16:kind<=9?32:64; bool unsign=kind==3||kind==5||kind==7||kind==9||kind==11;
+            int width=kind==3?16:kind<=5?8:kind<=7?16:kind<=9?32:64; bool unsign=kind==3||kind==5||kind==7||kind==9||kind==11;
             if(unsign && (integer<0 || (width<64 && static_cast<uint64_t>(integer)>((1ULL<<width)-1))))throw std::runtime_error("Unsigned integer outside managed range");
             if(!unsign && width<64 && (integer<-(1LL<<(width-1)) || integer>((1LL<<(width-1))-1)))throw std::runtime_error("Integer outside managed range");
             out.bits=static_cast<uint64_t>(integer);
@@ -234,7 +235,7 @@ int invoke_declared(lua_State* l) {
     push_object(l,call_method(l,m,obj,5,count));return 1;
 }
 int create(lua_State* l) {
-    auto value=managed(l,1);if(!value->is_class)throw std::runtime_error("Expected class");auto m=resolve(l,value->klass,".ctor",2);
+    auto value=managed(l,1);if(!value->is_class)throw std::runtime_error("Expected class");auto m=resolve(l,value->klass,".ctor",2,1);
     int count=static_cast<int>(game.method_count(m));if(lua_gettop(l)!=count+2)throw std::runtime_error("Constructor argument count mismatch");
     void* obj=game.object_new(value->klass);if(!obj)throw std::runtime_error("Managed object allocation failed");
     uint32_t handle=game.root_new(obj,false);if(!handle)throw std::runtime_error("Managed allocation GC root failed");

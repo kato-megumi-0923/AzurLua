@@ -9,6 +9,7 @@ public:
     lua_State* lua = nullptr;
     std::map<std::string, ModStatus> statuses;
     ManifestCache manifest_cache;
+    ManifestErrors manifest_errors;
     unsigned tick_errors = 0;
     ULONGLONG retry_at = 0;
     std::vector<Manifest> registry;

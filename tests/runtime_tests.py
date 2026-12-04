@@ -28,12 +28,38 @@ root,states=case('failure-isolation',[('bad',"return {on_start=function() error(
 assert states=={'bad':'failed','dependent':'blocked','healthy':'running'},states
 log=''.join(p.read_text(encoding='utf8') for p in (root/'logs').glob('*.log'));assert log.count('intentional failure')==1,log
 print('PASS Lua failed-start isolation and no automatic retry loop')
+root,states=case('failed-start-cleanup',[('bad',"return {on_start=function() error('start failed') end,on_stop=function() return false end,on_tick=function(ctx) ctx.write_state('unexpected.txt','tick') end}",''),('healthy','return {}','')])
+assert states=={'bad':'stop_failed','healthy':'running'},states
+assert not (root/'state/bad/unexpected.txt').exists()
+print('PASS incomplete startup keeps cleanup without running on_tick')
+root,states=case('invalid-manifests',[('healthy','return {}','')],files={
+    'broken/mod.ini':'[mod]\nthis is not an assignment',
+    'missing/mod.ini':'[mod]\napi=azlua1\nid=missing\nentry=main.lua\nenabled=true\n',
+    'zduplicate/mod.ini':'[mod]\napi=azlua1\nid=healthy\nentry=main.lua\nenabled=true\n',
+    'zduplicate/main.lua':"error('duplicate must not load')",
+})
+assert states=={'healthy':'running'},states
+log=''.join(p.read_text(encoding='utf8') for p in (root/'logs').glob('*.log'))
+assert all(log.count(name+':')==1 for name in ('broken','missing','zduplicate')),log
+print('PASS broken and duplicate manifests are logged once without blocking valid mods')
 _,states=case('dependency-cycle',[('a','return {}','b'),('b','return {}','a')]);assert states=={'a':'blocked','b':'blocked'},states
 print('PASS Lua cycle rejection')
 _,states=case('require-traversal',[('bad',"require('../outside');return {}",'')]);assert states['bad']=='failed',states
 print('PASS Lua require traversal rejection')
+_,states=case('require-retry',[('optional',"""local ok1,e1=pcall(require,'optional_part')
+local ok2,e2=pcall(require,'optional_part')
+assert(not ok1 and not ok2 and e1==e2)
+return {}""",'')],files={'optional/optional_part.lua':"error('optional module failed')"})
+assert states['optional']=='running',states
+print('PASS optional module can be retried after a failed require')
 root,states=case('callback-budget',[('loop','return {on_tick=function() while true do end end}','')]);assert states['loop']=='failed',states
 print('PASS Lua infinite callback is interrupted')
+root,states=case('independent-callback-budget',[
+    ('a.loop','return {on_tick=function() while true do end end}',''),
+    ('z.healthy',"return {on_tick=function(ctx)ctx.write_state('proof.txt','healthy')end}",'')])
+assert states=={'a.loop':'failed','z.healthy':'running'},states
+assert (root/'state/z.healthy/proof.txt').read_text()=='healthy'
+print('PASS a timed-out callback does not exhaust another mod\'s budget')
 root,states=case('startup-rollback',[('bad',"return {on_start=function(ctx) ctx.write_state('state.txt','started');error('failed after side effect') end,on_stop=function(ctx) ctx.write_state('state.txt','restored') end}",'')])
 assert (root/'state'/'bad'/'state.txt').read_text()=='restored'
 print('PASS failed startup calls restoration')

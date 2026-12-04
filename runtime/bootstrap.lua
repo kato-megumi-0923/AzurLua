@@ -1,4 +1,5 @@
 local host, game = __AZML_HOST, __AZML_GAME
+local invoke = host.invoke or pcall
 local active, order, latest, elapsed, faults = {}, {}, {}, 1, {}
 local base = { assert=assert, error=error, ipairs=ipairs, next=next, pairs=pairs,
     pcall=pcall, select=select, tonumber=tonumber, tostring=tostring, type=type,
@@ -68,9 +69,14 @@ local function start(item)
         assert(type(relative)=="string" and #relative<512,"无效的模块路径")
         if cache[relative]~=nil then return cache[relative] end
         assert(not loading[relative],"循环 require："..relative);loading[relative]=true
-        local source=host.read(item.id,relative)
-        local fn,err=load(source,"@"..item.id.."/"..relative,"t",env);assert(fn,err)
-        local result=fn();loading[relative]=nil;if result==nil then result=true end;cache[relative]=result;return result
+        local ok,result=pcall(function()
+            local source=host.read(item.id,relative)
+            local fn,err=load(source,"@"..item.id.."/"..relative,"t",env);assert(fn,err)
+            return fn()
+        end)
+        loading[relative]=nil
+        if not ok then error(result,0) end
+        if result==nil then result=true end;cache[relative]=result;return result
     end
     function env.require(name)
         assert(type(name)=="string" and name:match("^[%w_./%-]+$") and not name:find("..",1,true),"无效 require 模块名")
@@ -79,10 +85,10 @@ local function start(item)
     env.azml=ctx;env.print=ctx.log
     local exports=module(item.entry);assert(type(exports)=="table","Lua 入口必须返回生命周期表")
     if exports.on_start then
-        local ok,err=pcall(function() assert(exports.on_start(ctx)~=false,"on_start 拒绝启动") end)
+        local ok,err=invoke(function() assert(exports.on_start(ctx)~=false,"on_start 拒绝启动") end)
         if not ok then
             if exports.on_stop then
-                local restored,restore_error=pcall(exports.on_stop,ctx)
+                local restored,restore_error=invoke(exports.on_stop,ctx)
                 if not restored or restore_error==false then
                     active[item.id]={exports=exports,ctx=ctx,item=item,failed_start=true}
                     order[#order+1]=item.id
@@ -108,7 +114,7 @@ local function sync()
     for i=#order,1,-1 do
         local id=order[i];local running=active[id]
         if running and not wanted[id] then
-            local success,err=pcall(function() if running.exports.on_stop then assert(running.exports.on_stop(running.ctx)~=false,"on_stop 拒绝停止") end end)
+            local success,err=invoke(function() if running.exports.on_stop then assert(running.exports.on_stop(running.ctx)~=false,"on_stop 拒绝停止") end end)
             if success then active[id]=nil;table.remove(order,i);report(id,faults[id] and "failed" or "disabled",faults[id] or "")
             else
                 report(id,"stop_failed",err);host.log(id,err)
@@ -132,7 +138,7 @@ local function sync()
         if not active[item.id] and not faults[item.id] then
             local ready=true;for _,dep in ipairs(item.depends) do if not active[dep] or active[dep].failed_start or faults[dep] then ready=false;report(item.id,"blocked","依赖启动失败："..dep) end end
             if ready then
-                report(item.id,"starting","");local success,value=pcall(start,item)
+                report(item.id,"starting","");local success,value=invoke(start,item)
                 if success then active[item.id]=value;order[#order+1]=item.id
                     -- Preserve an explicit capability/status reported by the module.
                     if not value.exports.manages_status then report(item.id,"running","") end
@@ -147,8 +153,8 @@ local function tick(dt)
     if elapsed>=0.5 then elapsed=0;sync() end
     for _,id in ipairs(order) do
         local running=active[id]
-        if running and running.exports.on_tick then
-            local ok,err=pcall(running.exports.on_tick,running.ctx,dt)
+        if running and not running.failed_start and running.exports.on_tick then
+            local ok,err=invoke(running.exports.on_tick,running.ctx,dt)
             if not ok then
                 report(id,"failed",err);host.log(id,err)
                 faults[id]=tostring(err)

@@ -15,12 +15,14 @@
 
 namespace azml {
 namespace fs = std::filesystem;
-inline std::string utf8(std::wstring_view value) {
+inline std::string utf8(std::wstring_view value, DWORD flags = WC_ERR_INVALID_CHARS) {
     if (value.empty()) return {};
-    int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    int count = WideCharToMultiByte(CP_UTF8, flags, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
     if (!count) throw std::runtime_error("Invalid Unicode text");
     std::string out(count, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), count, nullptr, nullptr); return out;
+    if (!WideCharToMultiByte(CP_UTF8, flags, value.data(), static_cast<int>(value.size()), out.data(), count, nullptr, nullptr))
+        throw std::runtime_error("Invalid Unicode text");
+    return out;
 }
 inline fs::path path(std::string_view text) { return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size())); }
 inline fs::path module_path(HMODULE module = nullptr) {
@@ -102,24 +104,32 @@ inline Manifest manifest(const fs::path& directory) {
 }
 struct CachedManifest { fs::file_time_type modified; std::uintmax_t size; Manifest value; };
 using ManifestCache = std::map<fs::path,CachedManifest>;
-inline std::vector<Manifest> discover(const fs::path& root, ManifestCache& cache) {
+using ManifestErrors = std::map<fs::path,std::string>;
+inline std::vector<Manifest> discover(const fs::path& root, ManifestCache& cache, ManifestErrors& errors) {
     ManifestCache current;
     std::vector<Manifest> result; std::set<std::string> ids; fs::create_directories(root / L"mods");
-    for (auto& e : fs::directory_iterator(root / L"mods")) {
-        if (!e.is_directory() || !fs::is_regular_file(e.path() / L"mod.ini")) continue;
-        auto file = e.path() / L"mod.ini";
-        auto modified = fs::last_write_time(file);
-        auto size = fs::file_size(file);
-        auto old = cache.find(e.path());
-        Manifest m;
-        if(old != cache.end() && old->second.modified == modified && old->second.size == size){
-            m = old->second.value;
-            if(!fs::is_regular_file(child(e.path(),m.entry))) throw std::runtime_error("Lua entry missing");
-        }else m = manifest(e.path());
-        current.emplace(e.path(), CachedManifest{modified,size,m});
-        if (!ids.insert(m.id).second) throw std::runtime_error("Duplicate mod ID: " + m.id);
-        m.enabled = GetPrivateProfileIntW(L"mods", path(m.id).c_str(), m.enabled ? 1 : 0, (root / L"enabled.ini").c_str()) != 0;
-        result.push_back(std::move(m));
+    std::vector<fs::path> entries;
+    for (const auto& e : fs::directory_iterator(root / L"mods")) entries.push_back(e.path());
+    std::sort(entries.begin(), entries.end());
+    for (const auto& directory : entries) {
+        try {
+            if (!fs::is_directory(directory)) continue;
+            auto file = directory / L"mod.ini";
+            // 没有 mod.ini 的目录不是模组（比如用户自己放的杂项目录），静默跳过，不要当错误上报。
+            if (!fs::is_regular_file(file)) continue;
+            auto modified = fs::last_write_time(file);
+            auto size = fs::file_size(file);
+            auto old = cache.find(directory);
+            Manifest m;
+            if(old != cache.end() && old->second.modified == modified && old->second.size == size){
+                m = old->second.value;
+                if(!fs::is_regular_file(child(directory,m.entry))) throw std::runtime_error("Lua entry missing");
+            }else m = manifest(directory);
+            if (!ids.insert(m.id).second) throw std::runtime_error("Duplicate mod ID: " + m.id);
+            current.emplace(directory, CachedManifest{modified,size,m});
+            m.enabled = GetPrivateProfileIntW(L"mods", path(m.id).c_str(), m.enabled ? 1 : 0, (root / L"enabled.ini").c_str()) != 0;
+            result.push_back(std::move(m));
+        }catch(const std::runtime_error& e){ errors.emplace(directory,e.what()); }
     }
     cache.swap(current);
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; }); return result;
