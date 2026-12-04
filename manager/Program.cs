@@ -228,26 +228,27 @@ namespace AzLua {
             return b;
         }
 
+        // 同一个控件一帧内只排一次队：既防抖，也保证回调执行时用的是最新的文本和尺寸，
+        // 不会出现"先排了设 None、后算出要 Vertical 却被提前返回挡住"的过时覆盖。
         readonly HashSet<TextBox> fittingReaders=new HashSet<TextBox>();
         void FitReaderScrollBar(TextBox reader){
-            if(reader.IsDisposed||!reader.IsHandleCreated)return;
-            if(fittingReaders.Contains(reader))return;
-            if(reader.Width<=0||reader.Height<=0)return;
-            // 滚动条会占用宽度：按"最终会用的宽度"来量，否则加/去滚动条会让文本换行数来回变化。
-            int reserved=reader.ScrollBars==ScrollBars.Vertical?SystemInformation.VerticalScrollBarWidth:0;
-            var available=new Size(Math.Max(1,reader.Width-reserved-6),int.MaxValue);
-            var measured=TextRenderer.MeasureText(reader.Text,reader.Font,available,
-                TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix);
-            var wanted=measured.Height>reader.Height-4?ScrollBars.Vertical:ScrollBars.None;
-            if(reader.ScrollBars==wanted)return;
-            // ScrollBars 的 setter 会重建窗口句柄，不能留在 SizeChanged（UpdateBounds 内部）里同步改，
-            // 否则会撞上"创建窗口句柄时出错"；也不允许由此产生的尺寸变化再次触发本方法，否则来回震荡。
-            reader.BeginInvoke(new Action(()=>{
-                if(reader.IsDisposed||!reader.IsHandleCreated||reader.ScrollBars==wanted)return;
-                fittingReaders.Add(reader);
-                try{reader.ScrollBars=wanted;}
+            if(reader.IsDisposed||!reader.IsHandleCreated||!fittingReaders.Add(reader))return;
+            try{ reader.BeginInvoke(new Action(()=>{
+                try{
+                    if(reader.IsDisposed||!reader.IsHandleCreated||reader.Width<=0||reader.Height<=0)return;
+                    // 滚动条会占用宽度：按"最终会用的宽度"来量，否则加/去滚动条会让换行数来回变化。
+                    int reserved=reader.ScrollBars==ScrollBars.Vertical?SystemInformation.VerticalScrollBarWidth:0;
+                    var available=new Size(Math.Max(1,reader.Width-reserved-6),int.MaxValue);
+                    var measured=TextRenderer.MeasureText(reader.Text,reader.Font,available,
+                        TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix);
+                    var wanted=measured.Height>reader.Height-4?ScrollBars.Vertical:ScrollBars.None;
+                    if(reader.ScrollBars==wanted)return;
+                    // ScrollBars 的 setter 会重建窗口句柄，只能在这里（消息循环里）改，不能在 SizeChanged 里同步改。
+                    reader.ScrollBars=wanted;
+                }
                 finally{fittingReaders.Remove(reader);}
-            }));
+            })); }
+            catch(InvalidOperationException){ fittingReaders.Remove(reader); }   // 句柄刚好被销毁（ObjectDisposedException 也是它的子类）
         }
 
         void LaunchGame(){
@@ -778,7 +779,7 @@ namespace AzLua {
                 using(var bitmap=new Bitmap(size,size,System.Drawing.Imaging.PixelFormat.Format32bppArgb)){
                     using(var graphics=Graphics.FromImage(bitmap)){
                         graphics.Clear(Color.Transparent);
-                        BrandMark.Draw(graphics,size-1,Math.Max(2,(int)Math.Round((size-1)*0.235)));
+                        BrandMark.Draw(graphics,size-1,Math.Max(2,(int)Math.Round((size-1)*0.235)),Color.FromArgb(0xd9,0x32,0x43));
                     }
                     bitmap.Save(Path.Combine(folder,"mark-"+size+".png"),System.Drawing.Imaging.ImageFormat.Png);
                 }

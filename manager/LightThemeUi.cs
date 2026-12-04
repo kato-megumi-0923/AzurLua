@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -392,10 +392,12 @@ namespace AzLua {
             if (side < 4) return;
             Draw(e.Graphics, side, UiStyle.Pixels(this, UiStyle.SmallRadius));
         }
-        internal static void Draw(Graphics g, int side, int radius) {
+        internal static void Draw(Graphics g, int side, int radius) { Draw(g, side, radius, UiStyle.AccentButton); }
+        // accent 显式传入时用固定色，导出的图标不随构建机的深/浅色主题漂移。
+        internal static void Draw(Graphics g, int side, int radius, Color accent) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var path = UiStyle.RoundedRect(new Rectangle(0, 0, side, side), radius))
-            using (var fill = new SolidBrush(UiStyle.AccentButton))
+            using (var fill = new SolidBrush(accent))
                 g.FillPath(fill, path);
             // AzurLua's angular monogram, redrawn to read at the mark's smaller size.
             using (var pen = new Pen(UiStyle.OnAccent, side * .075f) {
