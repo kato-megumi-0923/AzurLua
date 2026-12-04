@@ -1,4 +1,4 @@
-using System;using System.IO;using System.IO.Compression;using System.Linq;using System.Text;using System.Collections.Generic;using System.Security.Cryptography;using System.Web.Script.Serialization;using AzLua;
+﻿using System;using System.IO;using System.IO.Compression;using System.Linq;using System.Text;using System.Collections.Generic;using System.Security.Cryptography;using System.Web.Script.Serialization;using AzLua;
 class ModUpdateTests {
  static readonly JavaScriptSerializer Json=new JavaScriptSerializer();
  static void Check(bool value,string message){if(!value)throw new Exception(message);}
@@ -20,6 +20,7 @@ class ModUpdateTests {
   var store=new Store(root);var mod=store.Import(old);store.SetEnabled(mod,enabled,store.Scan(new List<string>()));
   Directory.CreateDirectory(Path.Combine(root,"config"));File.WriteAllText(Path.Combine(root,"config","test.mod.ini"),"player preference");
   File.WriteAllText(Path.Combine(mod.Directory,"user.ini"),"custom local preference");File.WriteAllText(Path.Combine(mod.Directory,"obsolete.lua"),"old code");
+  File.WriteAllText(Path.Combine(mod.Directory,"data.ini"),"old packaged data");
   return store;
  }
  static Mod Only(Store store){return store.Scan(new List<string>()).Single(m=>m.Id=="test.mod");}
@@ -50,11 +51,12 @@ class ModUpdateTests {
   Check(!ModVersions.Newer("1.0.0+build.2","1.0.0+build.1")&&!ModVersions.Newer("1.0.0","unknown"),"Metadata/unknown version comparison failed");
   foreach(bool active in new[]{false,true}){
    string root=Path.Combine(parent,"offline-"+active);var store=Seed(root,active);byte[] preferences=File.ReadAllBytes(Path.Combine(root,"settings.json"));
-   var service=Service(root,"1.1.0",Zip("1.1.0","test.mod/user.ini"),Offline);Check(service.Get(false).mods.Single().updateAvailable,"Update status missing");
+   var service=Service(root,"1.1.0",Zip("1.1.0","test.mod/data.ini"),Offline);Check(service.Get(false).mods.Single().updateAvailable,"Update status missing");
    var update=service.Update("test.mod");var current=Only(new Store(root));
    Check(current.Version=="1.1.0"&&current.Enabled==active,"Version/enabled state not preserved");
    Check(File.ReadAllBytes(Path.Combine(root,"settings.json")).SequenceEqual(preferences),"Existing preferences changed");
    Check(File.ReadAllText(Path.Combine(root,"config","test.mod.ini"))=="player preference"&&File.ReadAllText(Path.Combine(current.Directory,"user.ini"))=="custom local preference","User config was overwritten");
+   Check(File.ReadAllText(Path.Combine(current.Directory,"data.ini"))=="new default","Old packaged data replaced the update");
    Check(!File.Exists(Path.Combine(current.Directory,"obsolete.lua"))&&File.Exists(Path.Combine(update.backup,"previous","obsolete.lua")),"Old code not replaced/backed up");
    Check(!service.Get(false).mods.Single().updateAvailable,"Up-to-date status not cleared");
    Fails(()=>service.Update("test.mod"),"Same version overwrite accepted");

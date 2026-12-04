@@ -11,6 +11,13 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace AzLua {
+    // 版本号与维护批次分开维护：批次跟着发布 tag（v0.2.19-r1-20261205-xxxxxx），
+    // 展示时拼成 0.2.19-r1；升级主版本时只改 Version 并把 Batch 归回 r1。
+    public static class BuildInfo {
+        public const string Version = "0.2.19";
+        public const string Batch = "r1";
+        public const string Display = Version + "-" + Batch;
+    }
     // 轻量诊断日志：管理器出问题时（尤其"进程自己没了"）留一条可查的线索。
     public static class Diag {
         static readonly object gate = new object();
@@ -104,9 +111,22 @@ namespace AzLua {
         }
         public Store(string root) {
             Root=Path.GetFullPath(root);Directory.CreateDirectory(ModsPath);
+            ReloadSettings();
+        }
+        Settings ReadSettings() {
             string file=Path.Combine(Root,"settings.json");
-            Config=File.Exists(file)?Json.Deserialize<Settings>(ReadShared(file)):new Settings();
-            if(Config==null||Config.Enabled==null)throw new Exception("管理器设置无效。");
+            var settings=File.Exists(file)?Json.Deserialize<Settings>(ReadShared(file)):new Settings();
+            if(settings==null||settings.Enabled==null)throw new Exception("管理器设置无效。");
+            return settings;
+        }
+        internal void ReloadSettings() { Config=ReadSettings(); }
+        internal void UpdateSettings(Action<Settings> update) {
+            using(LockModChanges()){
+                ReloadSettings();
+                update(Config);
+                try{SaveConfigurationOnly();}
+                catch{ReloadSettings();throw;}
+            }
         }
         public static void Write(string file,string value,Encoding encoding) { Write(file,value,encoding,null,false); }
         static void Write(string file,string value,Encoding encoding,string backup,bool createOnly) {
@@ -206,21 +226,24 @@ namespace AzLua {
             return new Mod{Id=get("id"),Name=get("name").Length==0?get("id"):get("name"),Version=get("version"),Description=get("description"),Entry=entry,Directory=Path.GetFullPath(root),Depends=deps,Enabled=get("enabled")=="true"};
         }
         public List<Mod> Scan(List<string> errors) {
+            return Scan(errors,ReadSettings());
+        }
+        List<Mod> Scan(List<string> errors,Settings settings) {
             var result=new List<Mod>();var seen=new HashSet<string>();
             foreach(string dir in Directory.GetDirectories(ModsPath).OrderBy(x=>x)){
                 try{
                     if(!File.Exists(Path.Combine(dir,"mod.ini")))continue;
                     Mod mod=ReadMod(dir);if(!seen.Add(mod.Id))throw new Exception("重复模组 ID："+mod.Id);
-                    bool value;if(Config.Enabled.TryGetValue(mod.Id,out value))mod.Enabled=value;
+                    bool value;if(settings.Enabled.TryGetValue(mod.Id,out value))mod.Enabled=value;
                     result.Add(mod);
                 }catch(Exception e){errors.Add(Path.GetFileName(dir)+"："+e.Message);}
             }
-            ApplyModOrder(result);
+            ApplyModOrder(result,settings.ModOrder);
             return result;
         }
         // 用户拖动过的顺序优先；没记录过的按 ID 排在后面，保证新装模组不会插到中间。
-        void ApplyModOrder(List<Mod> mods) {
-            var order=Config.ModOrder;if(order==null||order.Count==0)return;
+        static void ApplyModOrder(List<Mod> mods,List<string> order) {
+            if(order==null||order.Count==0)return;
             var rank=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
             for(int i=0;i<order.Count;i++){
                 string id=order[i];if(String.IsNullOrEmpty(id)||rank.ContainsKey(id))continue;
@@ -236,12 +259,7 @@ namespace AzLua {
         }
         public void SaveModOrder(IEnumerable<string> ids) {
             var order=ids.Where(Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            using(LockModChanges()){
-                var previous=Config.ModOrder;
-                Config.ModOrder=order;
-                try{SaveConfigurationOnly();}
-                catch{Config.ModOrder=previous;throw;}
-            }
+            UpdateSettings(settings=>settings.ModOrder=order);
         }
         public static List<Mod> Order(IEnumerable<Mod> source) {
             var active=source.Where(x=>x.Enabled).ToDictionary(x=>x.Id);var result=new List<Mod>();var marks=new Dictionary<string,int>();
@@ -254,33 +272,58 @@ namespace AzLua {
             foreach(string id in active.Keys.OrderBy(x=>x))visit(id);return result;
         }
         public void SetEnabled(Mod mod,bool enabled,IEnumerable<Mod> all) {
-            bool previous=mod.Enabled,priorValue;bool hadValue=Config.Enabled.TryGetValue(mod.Id,out priorValue);mod.Enabled=enabled;
-            try { Order(all);Config.Enabled[mod.Id]=enabled;Save(); }
-            catch { mod.Enabled=previous;if(hadValue)Config.Enabled[mod.Id]=priorValue;else Config.Enabled.Remove(mod.Id);throw; }
+            using(LockModChanges()){
+                ReloadSettings();
+                var current=Scan(new List<string>(),Config);
+                var target=current.SingleOrDefault(x=>x.Id==mod.Id);
+                if(target==null)throw new Exception("模组已变更，请刷新列表。");
+                target.Enabled=enabled;Order(current);
+                Config.Enabled[mod.Id]=enabled;
+                try{SaveUnlocked();}catch{ReloadSettings();throw;}
+                var states=current.ToDictionary(x=>x.Id,x=>x.Enabled);
+                foreach(var item in all){bool state;if(states.TryGetValue(item.Id,out state))item.Enabled=state;}
+                mod.Enabled=enabled;
+            }
+        }
+        internal static void ExtractModArchive(string zipFile,string stage) {
+            const long limit=128L*1024*1024;
+            var buffer=new byte[64*1024];
+            using(var zip=ZipFile.OpenRead(zipFile)){
+                long total=0;
+                if(zip.Entries.Count>10000)throw new Exception("压缩包文件数超限。");
+                foreach(var entry in zip.Entries){
+                    if(entry.Length>limit-total)throw new Exception("Lua 模组包超过 128 MiB。");
+                    if(((entry.ExternalAttributes>>16)&0xF000)==0xA000)throw new Exception("包内包含链接。");
+                    string relative=entry.FullName.Replace('/','\\');string path=Local(stage,relative);
+                    if(relative.EndsWith("\\")){Directory.CreateDirectory(path);continue;}
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    long written=0;
+                    using(Stream input=entry.Open())using(Stream output=new FileStream(path,FileMode.CreateNew)){
+                        int read;
+                        while((read=input.Read(buffer,0,buffer.Length))>0){
+                            total+=read;written+=read;
+                            if(total>limit)throw new Exception("Lua 模组包超过 128 MiB。");
+                            if(written>entry.Length)throw new InvalidDataException("模组包文件实际大小与目录记录不符。");
+                            output.Write(buffer,0,read);
+                        }
+                    }
+                    if(written!=entry.Length)throw new InvalidDataException("模组包文件实际大小与目录记录不符。");
+                }
+            }
         }
         public Mod Import(string zipFile) { string backup;return Import(zipFile,out backup); }
         internal Mod Import(string zipFile,out string backup) {
             backup=null;
             string stage=Path.Combine(Root,".import-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(stage);
             try {
-                using(var zip=ZipFile.OpenRead(zipFile)){
-                    long total=0;if(zip.Entries.Count>10000)throw new Exception("压缩包文件数超限。");
-                    foreach(var entry in zip.Entries){
-                        total=checked(total+entry.Length);if(total>128L*1024*1024)throw new Exception("Lua 模组包超过 128 MiB。");
-                        if(((entry.ExternalAttributes>>16)&0xF000)==0xA000)throw new Exception("包内包含链接。");
-                        string relative=entry.FullName.Replace('/','\\');string path=Local(stage,relative);
-                        if(relative.EndsWith("\\")){Directory.CreateDirectory(path);continue;}
-                        Directory.CreateDirectory(Path.GetDirectoryName(path));
-                        using(Stream input=entry.Open())using(Stream output=new FileStream(path,FileMode.CreateNew))input.CopyTo(output);
-                    }
-                }
+                ExtractModArchive(zipFile,stage);
                 string[] found=Directory.GetFiles(stage,"mod.ini",SearchOption.AllDirectories);
                 if(found.Length!=1)throw new Exception("压缩包需要且只能包含一个 mod.ini。");
                 Mod mod=ReadMod(Path.GetDirectoryName(found[0]));
                 using(LockModChanges()){
-                    Config=new Store(Root).Config;
+                    ReloadSettings();
                     string destination=Local(ModsPath,mod.Id);
-                    if(Scan(new List<string>()).Any(x=>x.Id==mod.Id))throw new Exception("已存在相同 ID 的完整模组。请在模组列表中查找 "+mod.Id+"。");
+                    if(Scan(new List<string>(),Config).Any(x=>x.Id==mod.Id))throw new Exception("已存在相同 ID 的完整模组。请在模组列表中查找 "+mod.Id+"。");
                     if(Directory.Exists(destination)){
                         backup=RepairModImport(mod,destination);
                         bool preference;
@@ -316,15 +359,27 @@ namespace AzLua {
         }
         public void DeleteMod(Mod mod, IEnumerable<Mod> all) {
             if(mod==null)throw new Exception("请先选择一个模组。");
-            var blockers=all.Where(x=>x.Id!=mod.Id&&x.Enabled&&x.Depends!=null&&x.Depends.Contains(mod.Id)).Select(x=>x.Name).ToArray();
-            if(blockers.Length>0)throw new Exception("以下已启用模组依赖它，请先停用："+String.Join("、",blockers));
-            string modsRoot=Path.GetFullPath(ModsPath).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
-            string targetDir=Path.GetFullPath(mod.Directory);
-            if(!targetDir.StartsWith(modsRoot,StringComparison.OrdinalIgnoreCase))throw new Exception("模组目录位置异常，已中止删除。");
-            Config.Enabled.Remove(mod.Id);Save();
-            if(Directory.Exists(targetDir))Directory.Delete(targetDir,true);
-            string cfgFile=Path.Combine(Root,"config",mod.Id+".ini");
-            if(File.Exists(cfgFile))File.Delete(cfgFile);
+            using(LockModChanges()){
+                ReloadSettings();
+                if(GameRunning())throw new Exception("请先退出游戏，再删除模组。");
+                var current=Scan(new List<string>(),Config);
+                string target=Path.GetFullPath(mod.Directory);
+                if(!current.Any(x=>x.Id==mod.Id&&String.Equals(x.Directory,target,StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("模组目录已变更，请刷新列表。");
+                var blockers=current.Where(x=>x.Id!=mod.Id&&x.Enabled&&x.Depends.Contains(mod.Id)).Select(x=>x.Name).ToArray();
+                if(blockers.Length>0)throw new Exception("以下已启用模组依赖它，请先停用："+String.Join("、",blockers));
+                string cfgFile=Local(Root,Path.Combine("config",mod.Id+".ini"));
+                string stage=Local(Root,".delete-"+Guid.NewGuid().ToString("N"));
+                Directory.Move(target,stage);
+                try{
+                    Config.Enabled.Remove(mod.Id);SaveUnlocked();
+                }catch{
+                    Directory.Move(stage,target);
+                    ReloadSettings();throw;
+                }
+                Directory.Delete(stage,true);
+                if(File.Exists(cfgFile))File.Delete(cfgFile);
+            }
         }
         public RuntimeStatus LiveStatus() {
             string file=Path.Combine(Root,"status.json");if(!File.Exists(file)||DateTime.UtcNow-File.GetLastWriteTimeUtc(file)>TimeSpan.FromSeconds(10))return null;
@@ -355,7 +410,7 @@ namespace AzLua {
         }
         // 配置里的运行时库名可能是旧版本号（默认值 AzurLuaHost.dll），而管理器目录里实际是
         // AzurLuaHost.0.2.2.dll 这种带版本号的文件。找不到时自动在根目录挑一个版本最高的顶上，并写回配置。
-        internal string RuntimePath() {
+        internal string RuntimePath(bool persistFallback=true) {
             try {
                 string configured=Local(Root,Config.RuntimeLibrary??"");
                 if(File.Exists(configured))return configured;
@@ -370,7 +425,13 @@ namespace AzLua {
             }catch{}
             if(best==null)return null;
             Config.RuntimeLibrary=best;
-            try{SaveConfigurationOnly();}catch{}
+            if(persistFallback)try{
+                using(LockModChanges()){
+                    var settings=ReadSettings();
+                    settings.RuntimeLibrary=best;
+                    Write(Path.Combine(Root,"settings.json"),Json.Serialize(settings),new UTF8Encoding(false));
+                }
+            }catch(Exception error){Diag.Log("Could not save detected runtime: "+error.Message);}
             try{return Local(Root,best);}catch{return null;}
         }
         static bool NewerHost(string a,string b) {
@@ -430,7 +491,7 @@ namespace AzLua {
                 bool needsProxy=!hasProxy||!IsKnownProxy(proxy);
                 if(needsProxy&&!hasIni)
                     throw new Exception("缺少可确认的 AzurLua 引导配置，已保留现有 DLL。");
-                string runtime=RuntimePath();
+                string runtime=RuntimePath(false);
                 if(runtime==null||!File.Exists(Path.Combine(Root,"runtime","bootstrap.lua")))
                     throw new Exception("管理器目录缺少 Lua 运行时或引导脚本，请重新解压完整包。");
                 bool needsBootstrap=!BootstrapMatches(ini,game,runtime);
@@ -492,7 +553,7 @@ namespace AzLua {
             WriteBootstrap(ini,true);
             return "已将 AzurLua 引导绑定到当前管理器。"+Environment.NewLine+Check();
         }
-        public void Launch() { if(!File.Exists(Config.Launcher))throw new Exception("请选择有效的启动器 EXE。");Save();Process.Start(new ProcessStartInfo(Config.Launcher){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(Config.Launcher)}); }
+        public void Launch() { if(!File.Exists(Config.Launcher))throw new Exception("请选择有效的启动器 EXE。");Process.Start(new ProcessStartInfo(Config.Launcher){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(Config.Launcher)}); }
         public Dictionary<string,string> ReadOptions(Mod mod) {
             string file=Path.Combine(Root,"config",mod.Id+".ini");var result=new Dictionary<string,string>();
             if(File.Exists(file))foreach(string raw in ReadShared(file).Split(new[]{"\r\n","\n"},StringSplitOptions.None)){

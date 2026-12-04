@@ -37,11 +37,31 @@ $options=Join-Path $modRoot 'config\trial.party.ini';$optionsText="[options]`r`n
 $loader=Join-Path $modRoot 'loader.ini';[IO.File]::WriteAllText($loader,"[loader]`r`ngraphics_library=C:\Existing\APMI.dll`r`n",[Text.Encoding]::Unicode)
 [IO.File]::WriteAllText((Join-Path $modRoot 'enabled.ini'),"[mods]`r`ntrial.party=0`r`ncustom.mod=1`r`n",[Text.Encoding]::Unicode)
 $custom=Join-Path $modRoot 'mods\custom.mod\main.lua';[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($custom)) | Out-Null;[IO.File]::WriteAllText($custom,'keep-custom')
-$result=Install $modExe $modRoot;Require ($result.code -eq 0) $result.text
+$settings | Add-Member -NotePropertyName ModOrder -NotePropertyValue @('custom.mod','trial.party') -Force
+$settings | Add-Member -NotePropertyName ManagerHotkey -NotePropertyValue @{key=135;control=$true;alt=$false;shift=$false} -Force
+$settings | Add-Member -NotePropertyName ManagerHotkeyEnabled -NotePropertyValue $false -Force
+[IO.File]::WriteAllText((Join-Path $modRoot 'settings.json'),($settings | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+$manager=Start-Process -FilePath (Join-Path $modRoot 'AzurLuaModManager.exe') -ArgumentList '--tray' -PassThru
+try{
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    $logPath=Join-Path $modRoot 'logs\manager.log'
+    while(-not $manager.HasExited -and [DateTime]::UtcNow -lt $deadline){
+        if((Test-Path -LiteralPath $logPath) -and (Get-Content -LiteralPath $logPath -Raw).Contains('entering message loop')){break}
+        Start-Sleep -Milliseconds 50
+    }
+    Require (-not $manager.HasExited -and [DateTime]::UtcNow -lt $deadline) 'Tray manager failed to start.'
+    Start-Sleep -Milliseconds 300
+    $result=Install $modExe $modRoot;Require ($result.code -eq 0) $result.text
+    Require ($manager.WaitForExit(3000)) 'Installer did not close the tray manager.'
+}finally{
+    if(-not $manager.HasExited){$manager.Kill();$manager.WaitForExit()}
+    $manager.Dispose()
+}
 Require ([IO.File]::ReadAllText($options) -eq $optionsText) 'Upgrade overwrote character choices.'
 Require ([IO.File]::ReadAllText($loader).Contains('C:\Existing\APMI.dll')) 'Upgrade overwrote graphics chain.'
 $settings=Get-Content -LiteralPath (Join-Path $modRoot 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 Require (-not $settings.Enabled.'trial.party' -and $settings.Enabled.'custom.mod') 'Upgrade lost enabled states.'
+Require (($settings.ModOrder -join ',') -eq 'custom.mod,trial.party' -and $settings.ManagerHotkey.key -eq 135 -and $settings.ManagerHotkey.control -and -not $settings.ManagerHotkeyEnabled) 'Upgrade lost the mod order or global hotkey.'
 Require ([IO.File]::ReadAllText($custom) -eq 'keep-custom') 'Upgrade altered another mod.'
 Write-Output 'PASS upgrade preserves role options, custom mods, enabled states and existing graphics chain'
 $busyExe=NewClient 'busy';$busyRoot=Join-Path $modTestRoot 'busy-runtime';$busy=Start-Process -FilePath $busyExe -WindowStyle Hidden -PassThru

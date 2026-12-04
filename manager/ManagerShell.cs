@@ -15,14 +15,16 @@ namespace AzLua {
 
  internal sealed class ManagerWindow : NativeWindow,IDisposable {
   internal const int ShowMessage=0x8000+71;
-  internal Action ShowRequested;internal int HotkeyId;
+  internal const int ExitMessage=0x8000+72;
+  internal Action ShowRequested,ExitRequested;internal int HotkeyId;
   [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr window,int id,uint modifiers,uint key);
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr window,int id);
   [DllImport("user32.dll")]static extern bool ChangeWindowMessageFilterEx(IntPtr window,uint message,uint action,IntPtr change);
-  internal ManagerWindow(string name){CreateHandle(new CreateParams{Caption=name,ExStyle=0x80});ChangeWindowMessageFilterEx(Handle,ShowMessage,1,IntPtr.Zero);}
+  internal ManagerWindow(string name){CreateHandle(new CreateParams{Caption=name,ExStyle=0x80});ChangeWindowMessageFilterEx(Handle,ShowMessage,1,IntPtr.Zero);ChangeWindowMessageFilterEx(Handle,ExitMessage,1,IntPtr.Zero);}
   internal bool Register(int id,TrialHotkey binding){return RegisterHotKey(Handle,id,0x4000u|(binding.alt?1u:0)|(binding.control?2u:0)|(binding.shift?4u:0),(uint)binding.key);}
   internal void Unregister(int id){if(id!=0)UnregisterHotKey(Handle,id);}
   protected override void WndProc(ref Message message){
+   if(message.Msg==ExitMessage){if(ExitRequested!=null)ExitRequested();return;}
    if(message.Msg==ShowMessage||message.Msg==0x312&&message.WParam.ToInt32()==HotkeyId){if(ShowRequested!=null)ShowRequested();return;}base.WndProc(ref message);
   }
   public void Dispose(){Unregister(1);Unregister(2);DestroyHandle();}
@@ -38,6 +40,7 @@ namespace AzLua {
   [DllImport("user32.dll")]static extern bool AllowSetForegroundWindow(uint process);
   [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")]static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")]static extern bool BringWindowToTop(IntPtr window);
   [DllImport("user32.dll")]static extern bool AttachThreadInput(uint from,uint to,bool attach);
   [DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();
@@ -83,6 +86,19 @@ namespace AzLua {
    }catch(Exception error){ElevationFailure="无法请求管理员权限（"+error.Message+"），按普通权限运行。";return false;}
   }
   internal static string Key(string root){using(var hash=SHA256.Create())return "AzurLua.Manager."+BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(root).TrimEnd('\\').ToUpperInvariant()))).Replace("-","").Substring(0,24);}
+  internal static bool RequestExit(string root){
+   // 只用 FindWindow 判断是否退出：跨权限（管理器已提权、安装器普通权限）时
+   // 打开对方进程句柄会拿到 ERROR_ACCESS_DENIED，WaitForExit 直接抛 Win32Exception。
+   var window=FindWindow(null,Key(root));
+   if(window==IntPtr.Zero)return true;
+   if(!PostMessage(window,ManagerWindow.ExitMessage,IntPtr.Zero,IntPtr.Zero))
+    return FindWindow(null,Key(root))==IntPtr.Zero;
+   for(int attempt=0;attempt<40;attempt++){
+    Thread.Sleep(100);
+    if(FindWindow(null,Key(root))==IntPtr.Zero)return true;
+   }
+   return false;
+  }
   internal static void EnsureRunning(string root,bool show){
    var current=FindWindow(null,Key(root));if(current!=IntPtr.Zero){if(show){uint pid;GetWindowThreadProcessId(current,out pid);AllowSetForegroundWindow(pid);PostMessage(current,ManagerWindow.ShowMessage,IntPtr.Zero,IntPtr.Zero);}return;}
    string exe=Path.Combine(root,"AzurLuaModManager.exe");if(!File.Exists(exe))throw new Exception("管理器程序不存在。");
@@ -111,13 +127,14 @@ namespace AzLua {
   }
   internal ManagerShell(Store source,ManagerPresentation presentation){
    store=source;form=new MainForm(store);window=new ManagerWindow(Key(store.Root));window.ShowRequested=ShowManager;
+   window.ExitRequested=()=>{if(CanHandOff())ExitManager();};
    trayMenu=new ContextMenuStrip{Renderer=new CloudyMenuRenderer(),ShowImageMargin=false};
    trayMenu.Items.Add("打开管理器",null,(s,e)=>ShowManager());trayMenu.Items.Add("窗口快捷键…",null,(s,e)=>ConfigureHotkey());trayMenu.Items.Add("退出管理器",null,(s,e)=>ExitManager());
    tray=new NotifyIcon{Icon=AppIconBank.GetIcon()??SystemIcons.Application,Text="AzurLua 模组管理器",ContextMenuStrip=trayMenu,Visible=true};tray.DoubleClick+=(s,e)=>ShowManager();
    form.ManagerHotkeyRequested+=(s,e)=>ConfigureHotkey();
    form.FormClosing+=(s,e)=>{Diag.Log("FormClosing reason="+e.CloseReason+" exiting="+exiting);if(!exiting&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;form.Hide();}};
    form.FormClosed+=(s,e)=>{if(!exiting)ExitThread();};
-   privilegeTimer.Tick+=(s,e)=>{if(exiting||elevationDeclined||!NeedsElevation(store))return;TryElevation(BackgroundPresentation);};privilegeTimer.Start();
+   privilegeTimer.Tick+=(s,e)=>{if(exiting||elevationDeclined||!CanHandOff()||!NeedsElevation(store))return;TryElevation(BackgroundPresentation);};privilegeTimer.Start();
    try{SetHotkey(store.Config.ManagerHotkey??new TrialHotkey{key=45},store.Config.ManagerHotkeyEnabled,false);}catch(Exception error){form.SetShellStatus(error.Message);}
    if(!String.IsNullOrEmpty(ElevationFailure)){form.SetShellStatus(ElevationFailure);ElevationFailure=null;}
    if(presentation==ManagerPresentation.Foreground)ShowManager();
@@ -136,8 +153,20 @@ namespace AzLua {
   }}
   internal IntPtr MessageWindow{get{return window.Handle;}}
   internal int RegisteredHotkey{get{return window.HotkeyId;}}
+  bool CanHandOff(){
+   return !form.HasPendingOperations&&(!form.IsHandleCreated||IsWindowEnabled(form.Handle))
+    &&!Application.OpenForms.Cast<Form>().Any(other=>other!=form&&other.Visible);
+  }
   bool TryElevation(ManagerPresentation presentation){
-   try{using(store.LockModChanges()){if(Elevate(store,presentation)){CloseForExit();return true;}}elevationDeclined=true;}
+   if(!CanHandOff())return false;
+   try{using(store.LockModChanges()){}}
+   catch{ return false; }
+   try{
+    if(Elevate(store,presentation)){
+     using(store.LockModChanges()){CloseForExit();return true;}
+    }
+    elevationDeclined=true;
+   }
    catch(Exception error){form.SetShellStatus(error.Message);elevationDeclined=true;}
    return false;
   }
@@ -158,9 +187,8 @@ namespace AzLua {
    bool same=previous!=0&&registeredBinding!=null&&binding.key==registeredBinding.key&&binding.control==registeredBinding.control&&binding.alt==registeredBinding.alt&&binding.shift==registeredBinding.shift;
    bool added=enabled&&!same;
    if(added&&!window.Register(next,binding))throw new Exception("此窗口快捷键已被占用，原快捷键保持不变。");
-   var current=new Store(store.Root).Config;var oldBinding=current.ManagerHotkey;bool oldEnabled=current.ManagerHotkeyEnabled;
-   try{if(save){current.ManagerHotkey=binding;current.ManagerHotkeyEnabled=enabled;store.Config=current;store.Save();}}
-   catch{if(added)window.Unregister(next);current.ManagerHotkey=oldBinding;current.ManagerHotkeyEnabled=oldEnabled;throw;}
+   try{if(save)store.UpdateSettings(settings=>{settings.ManagerHotkey=binding;settings.ManagerHotkeyEnabled=enabled;});}
+   catch{if(added)window.Unregister(next);throw;}
    if(!enabled||!same)window.Unregister(previous);window.HotkeyId=enabled?(same?previous:next):0;registeredBinding=enabled?binding:null;
    tray.Text=enabled?"AzurLua · "+binding:"AzurLua 模组管理器";form.SetShellStatus(enabled?"窗口快捷键："+binding:"窗口快捷键已关闭；可从托盘打开管理器。");
   }

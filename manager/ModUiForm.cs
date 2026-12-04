@@ -137,6 +137,8 @@ namespace AzLua {
                     box.KeyDown += (s, e) => {
                         e.Handled = true;
                         e.SuppressKeyPress = true;
+                        if (e.KeyCode == Keys.ControlKey || e.KeyCode == Keys.ShiftKey || e.KeyCode == Keys.Menu ||
+                            e.KeyCode == Keys.LWin || e.KeyCode == Keys.RWin) return;
                         try {
                             var key = new TrialHotkey {
                                 key = (int)(e.KeyData & Keys.KeyCode),

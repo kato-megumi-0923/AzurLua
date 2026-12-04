@@ -500,6 +500,7 @@ namespace AzLua {
         }
 
         public void SetPill(string text, Color bg, Color fg) {
+            if(Text==text&&PillBackColor==bg&&PillTextColor==fg)return;
             Text = text;
             PillBackColor = bg;
             PillTextColor = fg;

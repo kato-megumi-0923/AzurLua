@@ -32,12 +32,14 @@ namespace AzLua {
         readonly PillBadge modeBadge=new PillBadge(),detailBadge=new PillBadge();
         SoftButton modeToggle,repairButton,pinButton,cfgBtn,reloadBtn,dirBtn,delBtn;
         readonly Timer timer=new Timer();
+        readonly Dictionary<Timer,IDisposable> pending=new Dictionary<Timer,IDisposable>();
+        internal bool HasPendingOperations{get{return pending.Count>0;}}
         List<Mod> mods=new List<Mod>();
         readonly HashSet<string> reloads=new HashSet<string>();
 
         public MainForm(Store value) {
             store=value;
-            Text="AzurLua Mod Manager · 0.2.19";
+            Text="AzurLua Mod Manager · "+BuildInfo.Display;
             Size=new Size(UiStyle.S(1060),UiStyle.S(690));
             MinimumSize=new Size(UiStyle.S(916),UiStyle.S(590));
             StartPosition=FormStartPosition.CenterScreen;
@@ -61,7 +63,7 @@ namespace AzLua {
             brandIcon.Size=new Size(UiStyle.S(34),UiStyle.S(34));brandIcon.Margin=new Padding(0,UiStyle.S(4),UiStyle.S(10),0);
             brand.Controls.Add(brandIcon);
             brand.Controls.Add(new Label{Text="AzurLua",Font=new Font(UiStyle.FontFamily,16f,FontStyle.Bold),ForeColor=UiStyle.TextMain,AutoSize=true,Margin=new Padding(0,UiStyle.S(6),UiStyle.S(10),0)});
-            brand.Controls.Add(new Label{Text="0.2.19",Font=new Font(UiStyle.FontFamily,8.5f),ForeColor=UiStyle.TextMuted,AutoSize=true,Margin=new Padding(0,UiStyle.S(14),0,0)});
+            brand.Controls.Add(new Label{Text=BuildInfo.Display,Font=new Font(UiStyle.FontFamily,8.5f),ForeColor=UiStyle.TextMuted,AutoSize=true,Margin=new Padding(0,UiStyle.S(14),0,0)});
             header.Controls.Add(brand,0,0);
 
             var topActions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=new Padding(0),Padding=new Padding(0,UiStyle.S(8),0,0),BackColor=UiStyle.CanvasBg};
@@ -196,9 +198,26 @@ namespace AzLua {
             root.Controls.Add(status,0,3);
 
             EnsureProxyStash();ApplyAppIcon();UpdateInjectionModeUi();UpdatePinUi();
-            timer.Interval=1000;timer.Tick+=(s,e)=>UpdateLive();timer.Start();
-            Shown+=(s,e)=>{RefreshMods();if(modList.Items.Count>0)modList.SelectedIndex=0;ShowDetail();};
-            FormClosed+=(s,e)=>timer.Dispose();
+            timer.Interval=1000;timer.Tick+=(s,e)=>UpdateLive();
+            Shown+=(s,e)=>{RefreshMods();if(modList.Items.Count>0)modList.SelectedIndex=0;ShowDetail();timer.Start();};
+        }
+
+        void StartPending(Timer poll,IDisposable resource=null){
+            pending.Add(poll,resource);
+            poll.Start();
+        }
+        void StopPending(Timer poll){
+            IDisposable resource;
+            if(!pending.TryGetValue(poll,out resource))return;
+            pending.Remove(poll);poll.Dispose();
+            if(resource!=null)resource.Dispose();
+        }
+        protected override void Dispose(bool disposing){
+            if(disposing){
+                timer.Dispose();
+                foreach(var poll in pending.Keys.ToArray())StopPending(poll);
+            }
+            base.Dispose(disposing);
         }
 
         SoftButton MakeSoftBtn(string title,Action action,bool primary){
@@ -218,6 +237,7 @@ namespace AzLua {
         }
 
         void LaunchGame(){
+            store.ReloadSettings();
             string dir=GetGameDir();
             bool hasDll=!String.IsNullOrEmpty(dir)&&File.Exists(Path.Combine(dir,"xinput1_4.dll"));
             bool hasIni=!String.IsNullOrEmpty(dir)&&File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
@@ -230,7 +250,7 @@ namespace AzLua {
             if(!File.Exists((store.Config.Launcher??"").Trim())){
                 using(var picker=new OpenFileDialog{Title="选择启动器 EXE",Filter="启动器|*.exe",CheckFileExists=true}){
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;
-                    store.Config.Launcher=picker.FileName;store.Save();
+                    store.UpdateSettings(settings=>settings.Launcher=picker.FileName);
                 }
             }
             store.Launch();
@@ -262,6 +282,8 @@ namespace AzLua {
         }
 
         void OpenSettings(){
+            store.ReloadSettings();
+            string originalGame=store.Config.Game,originalLauncher=store.Config.Launcher;
             using(var dlg=new SettingsDialog(
                 store.Config.Game,store.Config.Launcher,
                 ()=>Guard(RunPrelaunchCheck),
@@ -271,9 +293,10 @@ namespace AzLua {
                 ()=>Guard(()=>{string exe=Path.Combine(store.Root,"Uninstall.exe");if(!File.Exists(exe))throw new Exception("请先使用新版安装包更新，以添加卸载入口。");Process.Start(new ProcessStartInfo(exe){UseShellExecute=true,WorkingDirectory=store.Root});Application.Exit();})
             )){
                 if(dlg.ShowDialog(this)==DialogResult.OK){
-                    store.Config.Game=dlg.GamePath;
-                    store.Config.Launcher=dlg.LauncherPath;
-                    store.Save();
+                    store.UpdateSettings(settings=>{
+                        if(dlg.GamePath!=(originalGame??"").Trim())settings.Game=dlg.GamePath;
+                        if(dlg.LauncherPath!=(originalLauncher??"").Trim())settings.Launcher=dlg.LauncherPath;
+                    });
                     EnsureProxyStash();
                     UpdateInjectionModeUi();
                     Report("设置已保存。");
@@ -298,6 +321,7 @@ namespace AzLua {
         Mod Selected(){var m=CurrentMod();if(m==null)throw new Exception("请先选择一个模组。");return m;}
 
         void RefreshMods(){
+            store.ReloadSettings();
             var errors=new List<string>();
             mods=store.Scan(errors);
             Render();
@@ -361,11 +385,13 @@ namespace AzLua {
             if(!OwnAutoPending(pending)||!File.Exists(helper)||!File.Exists(store.Config.Launcher))return;
             try{
                 autoLauncherBusy=true;var child=Process.Start(new ProcessStartInfo(helper,"--install "+Store.QuoteArgument(store.Root)+" "+Store.QuoteArgument(store.Config.Launcher)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true});var poll=new Timer{Interval=200};
-                poll.Tick+=(s,e)=>{if(!child.HasExited)return;poll.Stop();poll.Dispose();autoLauncherBusy=false;int code=child.ExitCode;string error=child.StandardError.ReadToEnd();child.Dispose();
+                poll.Tick+=(s,e)=>{if(!child.HasExited)return;int code;string error;
+                    try{code=child.ExitCode;error=child.StandardError.ReadToEnd();}
+                    finally{StopPending(poll);autoLauncherBusy=false;}
                     if(code==0){try{if(OwnAutoPending(pending))File.Delete(pending);}catch(Exception cleanup){autoLauncherFailed=true;Report(cleanup.Message);return;}Report("已自动接入官方启动器；重新打开启动器即可。");}
                     else if(code==2)Report("等待官方启动器完全退出后自动接入。");
                     else{autoLauncherFailed=true;Report("自动接入暂未完成："+error+" 可在设置中重试接入启动器。");}};
-                FormClosed+=(s,e)=>{poll.Stop();poll.Dispose();child.Dispose();};poll.Start();
+                StartPending(poll,child);
             }catch(Exception error){autoLauncherBusy=false;autoLauncherFailed=true;Report("自动接入暂未完成："+error.Message);}
         }
 
@@ -384,10 +410,13 @@ namespace AzLua {
             }catch{}
         }
 
+        string injectionDisplay;
         void UpdateInjectionModeUi(){
             if(modeToggle==null)return;
             string dir=GetGameDir();
             if(String.IsNullOrEmpty(dir)||!Directory.Exists(dir)){
+                if(injectionDisplay=="missing")return;
+                injectionDisplay="missing";
                 repairButton.Enabled=false;
                 modeBadge.SetPill("● 未配置游戏目录",UiStyle.GraySoft,UiStyle.TextMuted);
                 modeToggle.Text="配置游戏路径";modeToggle.ApplyPalette(UiStyle.GraySoft,UiStyle.Border,UiStyle.TextMuted,false,Color.Empty);modeToggle.FitWidth(116,24);
@@ -396,6 +425,9 @@ namespace AzLua {
             bool hasDll=File.Exists(Path.Combine(dir,"xinput1_4.dll"));
             bool hasIni=File.Exists(Path.Combine(dir,"azurlua-bootstrap.ini"));
             bool running=store.GameRunning();
+            string display=hasDll.ToString()+hasIni+running;
+            if(display==injectionDisplay)return;
+            injectionDisplay=display;
             repairButton.Enabled=(hasDll||hasIni)&&!running;
             if(!hasDll&&!hasIni){
                 modeBadge.SetPill("● 纯净模式 · 游戏目录无代理",UiStyle.GreenSoft,UiStyle.GreenText);
@@ -535,18 +567,18 @@ namespace AzLua {
                 try{
                     var snapshot=store.LiveStatus();var receipt=snapshot==null||snapshot.mods==null?null:snapshot.mods.FirstOrDefault(x=>x.id==mod.Id);
                     if(receipt!=null&&receipt.state=="disabled"){
-                        wait.Stop();wait.Dispose();reloads.Remove(mod.Id);store.SetEnabled(mod,true,mods);Render();Report("已收到停止回执，正在重新加载 "+mod.Name+"。");
+                        StopPending(wait);reloads.Remove(mod.Id);store.SetEnabled(mod,true,mods);Render();Report("已收到停止回执，正在重新加载 "+mod.Name+"。");
                     }else if((receipt!=null&&receipt.state=="stop_failed")||DateTime.UtcNow>=deadline){
-                        wait.Stop();wait.Dispose();reloads.Remove(mod.Id);Report("未能确认停止，未重新加载："+(receipt==null?"运行时未连接":receipt.message));
+                        StopPending(wait);reloads.Remove(mod.Id);Report("未能确认停止，未重新加载："+(receipt==null?"运行时未连接":receipt.message));
                     }
-                }catch(Exception error){wait.Stop();wait.Dispose();reloads.Remove(mod.Id);Report(error.Message);}
+                }catch(Exception error){StopPending(wait);reloads.Remove(mod.Id);Report(error.Message);}
             };
-            FormClosed+=(s,e)=>{wait.Stop();wait.Dispose();};wait.Start();Report("正在等待停止回执，再重新读取脚本。");
+            StartPending(wait);Report("正在等待停止回执，再重新读取脚本。");
         }
         void Configure(){ConfigureMod(Selected());}
         public void ConfigureMod(Mod mod){var declared=ModUi.Load(mod);if(declared!=null){using(var dialog=new ModUiForm(store,mod,declared))dialog.ShowDialog(this);return;}if(mod.Id=="vehicle.local"){using(var vehicle=new VehicleForm(store,mod))vehicle.ShowDialog(this);return;}if(mod.Id=="camera.firstperson"){using(var camera=new FirstPersonForm(store,mod))camera.ShowDialog(this);return;}if(mod.Id=="uid.display"){using(var uid=new UidForm(store,mod))uid.ShowDialog(this);return;}if(mod.Id=="trial.party"){using(var trial=new TrialForm(store,mod))trial.ShowDialog(this);return;}if(mod.Id=="wardrobe.local"){using(var wardrobe=new WardrobeForm(store,mod))wardrobe.ShowDialog(this);return;}using(var dialog=new ThemedDialog{Text=mod.Name+" · 配置",Size=new Size(660,460),StartPosition=FormStartPosition.CenterParent,Font=Font}){
             var grid=new DataGridView{Dock=DockStyle.Fill,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,AllowUserToAddRows=true};grid.Columns.Add("key","配置键");grid.Columns.Add("value","值");foreach(var p in store.ReadOptions(mod))grid.Rows.Add(p.Key,p.Value);
-            var save=new Button{Text="保存配置",Dock=DockStyle.Bottom,Height=40};save.Click+=(s,e)=>Guard(()=>{var values=new Dictionary<string,string>();foreach(DataGridViewRow row in grid.Rows){if(row.IsNewRow)continue;string key=Convert.ToString(row.Cells[0].Value).Trim();if(key.Length==0)continue;values.Add(key,Convert.ToString(row.Cells[1].Value));}store.SaveOptions(mod,values);dialog.DialogResult=DialogResult.OK;dialog.Close();Report("配置已保存；模块在下次配置检查时读取。");});dialog.PrimaryAction=save;dialog.Controls.Add(grid);dialog.Controls.Add(save);dialog.ShowDialog(this);
+            var save=new Button{Text="保存配置",Dock=DockStyle.Bottom,Height=40};save.Click+=(s,e)=>Guard(()=>{var values=new Dictionary<string,string>();foreach(DataGridViewRow row in grid.Rows){if(row.IsNewRow)continue;string key=Convert.ToString(row.Cells[0].Value).Trim();if(key.Length==0)continue;if(values.ContainsKey(key))throw new Exception("配置键重复："+key);values.Add(key,Convert.ToString(row.Cells[1].Value));}store.SaveOptions(mod,values);dialog.DialogResult=DialogResult.OK;dialog.Close();Report("配置已保存；模块在下次配置检查时读取。");});dialog.PrimaryAction=save;dialog.Controls.Add(grid);dialog.Controls.Add(save);dialog.ShowDialog(this);
         }}
     }
     public class FirstPersonForm : ThemedDialog {
@@ -671,7 +703,9 @@ namespace AzLua {
         SkinEntry[] catalog=new SkinEntry[0];string signature="";int preferredHero,preferredSkin;
         public WardrobeForm(Store value,Mod item){
             store=value;mod=item;Text="皮肤装扮 · 本地替换";Size=new Size(660,330);MinimumSize=Size;StartPosition=FormStartPosition.CenterParent;Font=new Font(UiStyle.FontFamily,10);
-            var options=store.ReadOptions(mod);preferredHero=options.ContainsKey("hero_id")?Convert.ToInt32(options["hero_id"]):101010;preferredSkin=options.ContainsKey("clothing_id")?Convert.ToInt32(options["clothing_id"]):1010101;
+            var options=store.ReadOptions(mod);string optionValue;int number;
+            preferredHero=options.TryGetValue("hero_id",out optionValue)&&Int32.TryParse(optionValue,out number)?number:101010;
+            preferredSkin=options.TryGetValue("clothing_id",out optionValue)&&Int32.TryParse(optionValue,out number)?number:1010101;
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=2,RowCount=4};root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));root.RowStyles.Add(new RowStyle(SizeType.Absolute,46));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));Controls.Add(root);
             heroes.DropDownStyle=skins.DropDownStyle=ComboBoxStyle.DropDownList;heroes.Dock=skins.Dock=DockStyle.Fill;root.Controls.Add(new Label{Text="角色",AutoSize=true},0,0);root.Controls.Add(heroes,1,0);root.Controls.Add(new Label{Text="皮肤装扮",AutoSize=true},0,1);root.Controls.Add(skins,1,1);
             state.Dock=DockStyle.Fill;state.AutoEllipsis=true;root.Controls.Add(state,0,2);root.SetColumnSpan(state,2);
@@ -720,8 +754,13 @@ namespace AzLua {
     static class Program {
         [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
         [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDPIAware();
-        static void EnableHighDpi(){try{if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return;}catch{}try{SetProcessDPIAware();}catch{}}
+        internal static void EnableHighDpi(){try{if(SetProcessDpiAwarenessContext(new IntPtr(-4)))return;}catch{}try{SetProcessDPIAware();}catch{}}
         [STAThread]static void Main(string[] args){
+        if(args.Length>0&&args[0]=="--exit"){
+            try{Environment.ExitCode=ManagerShell.RequestExit(args.Length>1?args[1]:AppDomain.CurrentDomain.BaseDirectory)?0:1;}
+            catch(Exception e){Diag.Log("Exit request failed: "+e);Environment.ExitCode=1;}
+            return;
+        }
         EnableHighDpi();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         Diag.Log("===== start pid="+Process.GetCurrentProcess().Id+" args="+String.Join(" ",args));
         Application.ThreadException+=(s,e)=>Diag.Log("ThreadException: "+e.Exception);

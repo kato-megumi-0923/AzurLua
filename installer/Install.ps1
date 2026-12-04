@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $modChanges=New-Object 'System.Collections.Generic.List[object]'
 $modBackupRoot=$null
+$modInstallLock=$null
 function FullPath([string]$Value){ [IO.Path]::GetFullPath($Value).TrimEnd('\') }
 function SafePath([string]$Root,[string]$Relative){
     if([IO.Path]::IsPathRooted($Relative) -or $Relative.Contains(':')){throw 'Invalid package path.'}
@@ -81,6 +82,21 @@ try {
     $InstallRoot=FullPath $InstallRoot
     if(-not [IO.Path]::GetDirectoryName($InstallRoot) -or $InstallRoot -ieq $modGameDir -or $InstallRoot.StartsWith($modGameDir+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'The runtime directory must be outside the game directory and cannot be a drive root.'}
     NoLinks $InstallRoot;NoLinks $GameExe
+    $exitHelper=Join-Path $modPayload 'AzurLuaModManager.exe'
+    if([IO.File]::Exists((Join-Path $InstallRoot 'AzurLuaModManager.exe')) -and [IO.File]::Exists($exitHelper)){
+        $exitRequest=Start-Process -FilePath $exitHelper -ArgumentList @('--exit',('"'+$InstallRoot+'"')) -WindowStyle Hidden -Wait -PassThru
+        if($exitRequest.ExitCode -ne 0){throw 'Finish open tasks and exit the AzurLua manager from its tray menu, then run Install.cmd again.'}
+    }
+    # Let any verified automatic launcher setup finish before locking the runtime.
+    foreach($p in @(Get-Process -Name AzurLuaLauncherSetup -ErrorAction SilentlyContinue)){
+        $helperPath=$null;try{$helperPath=$p.Path}catch{}
+        if(-not $helperPath -or (FullPath $helperPath) -ieq (Join-Path $InstallRoot 'AzurLuaLauncherSetup.exe')){
+            if(-not $p.WaitForExit(5000)){throw 'Close the native launcher integration dialog before updating or uninstalling.'}
+        }
+    }
+    [IO.Directory]::CreateDirectory($InstallRoot) | Out-Null
+    $lockPath=Join-Path $InstallRoot '.mod-update.lock';NoLinks $lockPath
+    $modInstallLock=[IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $modSettingsFile=Join-Path $InstallRoot 'settings.json'
     $modSettings=if(Test-Path -LiteralPath $modSettingsFile){Get-Content -LiteralPath $modSettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json}else{$null}
     $modKnownHashes=@{}
@@ -146,22 +162,7 @@ try {
         else{throw 'Unsupported release file scope.'}
         NoLinks $target
     }
-    # Close this runtime's manager gracefully; never terminate the game or manager.
-    foreach($p in @(Get-Process -Name AzurLuaModManager -ErrorAction SilentlyContinue)){
-        $managerPath=$null;try{$managerPath=$p.Path}catch{}
-        if($managerPath -and (FullPath $managerPath) -ieq (Join-Path $InstallRoot 'AzurLuaModManager.exe')){
-            $p.CloseMainWindow() | Out-Null
-            if(-not $p.WaitForExit(3000)){throw 'Close the AzurLua manager and its configuration window, then run Install.cmd again.'}
-        }
-    }
-    # Let bounded automatic integration finish before changing/removing its helpers.
-    foreach($p in @(Get-Process -Name AzurLuaLauncherSetup -ErrorAction SilentlyContinue)){
-        $helperPath=$null;try{$helperPath=$p.Path}catch{}
-        if(-not $helperPath -or (FullPath $helperPath) -ieq (Join-Path $InstallRoot 'AzurLuaLauncherSetup.exe')){
-            if(-not $p.WaitForExit(5000)){throw 'Close the native launcher integration dialog before updating or uninstalling.'}
-        }
-    }
-    [IO.Directory]::CreateDirectory($InstallRoot) | Out-Null
+    CheckGameStopped $GameExe
     $modBackupRoot=Join-Path $InstallRoot ('backups\install-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
     [IO.Directory]::CreateDirectory($modBackupRoot) | Out-Null
     foreach($file in $modRelease.files){
@@ -199,6 +200,9 @@ try {
         }
     }
     $modNewSettings=[ordered]@{Game=$GameExe;Launcher=$modLauncher;RuntimeLibrary=$modRelease.runtime_library;Enabled=$modEnabled}
+    foreach($field in @('ModOrder','ManagerHotkey','ManagerHotkeyEnabled')){
+        if($modSettings -and $modSettings.PSObject.Properties[$field]){$modNewSettings[$field]=$modSettings.$field}
+    }
     WriteText $modSettingsFile ($modNewSettings | ConvertTo-Json -Depth 8) ([Text.UTF8Encoding]::new($false))
     $modEnabledText="[mods]`r`n";foreach($id in @($modEnabled.Keys | Sort-Object)){$modEnabledText+=$id+'='+[int]$modEnabled[$id]+"`r`n"}
     WriteText (Join-Path $InstallRoot 'enabled.ini') $modEnabledText ([Text.Encoding]::Unicode)
@@ -237,6 +241,7 @@ try {
     # Include the previous receipt in the rollback inventory.
     [IO.File]::WriteAllText((Join-Path $modBackupRoot 'rollback.json'),($modReceipt | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($modReceiptPath,($modReceipt | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
+    $modInstallLock.Dispose();$modInstallLock=$null
     Write-Output ('Installed AzurLua '+$modRelease.version+' by '+$modRelease.author+' at '+$InstallRoot)
     Write-Output ('Game EXE: '+$GameExe);Write-Output ('Backups: '+$modBackupRoot)
     # Commit loader installation first. Native integration has its own verified backup/receipt.
@@ -264,4 +269,6 @@ try {
     Write-Host ('Installation failed: '+$modFailure) -ForegroundColor Red
     if(-not $NoUi){Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.MessageBox]::Show($modFailure,'AzurLua Installer') | Out-Null}
     exit 1
+} finally {
+    if($modInstallLock){$modInstallLock.Dispose()}
 }

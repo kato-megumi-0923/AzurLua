@@ -16,6 +16,14 @@ static class CoreTests {
         Mod(root,"base","base","");Mod(root,"child","child","base");var errors=new List<string>();var mods=store.Scan(errors);
         Require(errors.Count==0&&Store.Order(mods).Select(x=>x.Id).SequenceEqual(new[]{"base","child"}),"Dependency order");
         Reject(()=>store.SetEnabled(mods.First(x=>x.Id=="base"),false,mods),"Disabled dependency accepted");
+        var concurrent=new Store(root);
+        concurrent.UpdateSettings(settings=>{settings.Enabled["child"]=false;settings.ManagerHotkeyEnabled=false;});
+        Require(!store.Scan(new List<string>()).Single(x=>x.Id=="child").Enabled,"Scan used a stale enable map");
+        store.SaveModOrder(new[]{"child","base"});
+        store.UpdateSettings(settings=>settings.Launcher="new launcher");
+        var persisted=new Store(root).Config;
+        Require(!persisted.Enabled["child"]&&!persisted.ManagerHotkeyEnabled&&persisted.ModOrder[0]=="child"&&persisted.Launcher=="new launcher","Unrelated settings were overwritten");
+        store.UpdateSettings(settings=>{settings.Enabled.Remove("child");settings.ModOrder.Clear();settings.Launcher="";});
         mods.First(x=>x.Id=="base").Depends=new[]{"child"};Reject(()=>Store.Order(mods),"Dependency cycle accepted");
         Reject(()=>Store.Local(root,"..\\outside.lua"),"Path traversal accepted");Reject(()=>Store.Local(root,@"C:\outside.lua"),"Absolute path accepted");
         string zip=Path.Combine(root,"evil.zip");using(var archive=ZipFile.Open(zip,ZipArchiveMode.Create)){using(var writer=new StreamWriter(archive.CreateEntry("../outside.lua").Open()))writer.Write("escape");}

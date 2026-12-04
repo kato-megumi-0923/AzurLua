@@ -44,7 +44,7 @@ namespace AzurLuaSetup {
         }
     }
     static class Installer {
-        public const string Version="0.2.19";
+        public const string Version="0.2.19-r1";
         public const string DefaultGame="AzurPromilia.exe";
         public static string FindDefaultGame() {
             string own=AppDomain.CurrentDomain.BaseDirectory;

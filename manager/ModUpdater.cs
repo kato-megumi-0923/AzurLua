@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -39,16 +38,7 @@ namespace AzLua {
   readonly Store store;readonly ModUpdateRuntime runtime;static readonly JavaScriptSerializer Json=new JavaScriptSerializer();
   internal ModUpdater(Store source,ModUpdateRuntime hooks=null){store=source;runtime=hooks??new ModUpdateRuntime(source);}
   static Mod Extract(string archive,string stage){
-   Directory.CreateDirectory(stage);using(var zip=ZipFile.OpenRead(archive)){
-    long total=0;if(zip.Entries.Count>10000)throw new Exception("压缩包文件数超限。");
-    foreach(var entry in zip.Entries){
-     total=checked(total+entry.Length);if(total>128L*1024*1024)throw new Exception("Lua 模组包超过 128 MiB。");
-     if(((entry.ExternalAttributes>>16)&0xF000)==0xA000)throw new Exception("包内包含链接。");
-     string relative=entry.FullName.Replace('/','\\'),path=Store.Local(stage,relative);
-     if(relative.EndsWith("\\")){Directory.CreateDirectory(path);continue;}
-     Directory.CreateDirectory(Path.GetDirectoryName(path));using(var input=entry.Open())using(var output=new FileStream(path,FileMode.CreateNew))input.CopyTo(output);
-    }
-   }
+   Directory.CreateDirectory(stage);Store.ExtractModArchive(archive,stage);
    string[] manifests=Directory.GetFiles(stage,"mod.ini",SearchOption.AllDirectories);
    if(manifests.Length!=1)throw new Exception("压缩包需要且只能包含一个 mod.ini。");
    return Store.ReadMod(Path.GetDirectoryName(manifests[0]));
@@ -58,11 +48,13 @@ namespace AzLua {
    foreach(string item in Directory.GetFileSystemEntries(folder)){
     string rel=relative.Length==0?Path.GetFileName(item):Path.Combine(relative,Path.GetFileName(item));
     string safe=Store.Local(source,rel);
-    if(Directory.Exists(safe)){PreserveConfiguration(source,target,rel);continue;}
+    string destination=Store.Local(target,rel);
+    if(Directory.Exists(safe)){if(!File.Exists(destination))PreserveConfiguration(source,target,rel);continue;}
     if(rel.Equals("mod.ini",StringComparison.OrdinalIgnoreCase)||rel.Equals("config.ui.json",StringComparison.OrdinalIgnoreCase))continue;
     string extension=Path.GetExtension(safe).ToLowerInvariant(),first=rel.Split('\\','/')[0].ToLowerInvariant();
     if(!new[]{".ini",".json",".toml",".yaml",".yml"}.Contains(extension)&&!new[]{"config","configs","presets"}.Contains(first))continue;
-    string destination=Store.Local(target,rel);Directory.CreateDirectory(Path.GetDirectoryName(destination));File.Copy(safe,destination,true);
+    if(File.Exists(destination)||Directory.Exists(destination))continue;
+    Directory.CreateDirectory(Path.GetDirectoryName(destination));File.Copy(safe,destination,false);
    }
   }
   static List<Mod> Affected(List<Mod> mods,string id,Dictionary<string,bool> enabled){
@@ -87,8 +79,9 @@ namespace AzLua {
    var changed=new List<Mod>();var originalRequests=new Dictionary<string,string>();
    bool oldMoved=false,newMoved=false,committed=false;string backup=null,destination=null;
    using(store.LockModChanges())try{
-    store.Config=new Store(store.Root).Config;
-    var errors=new List<string>();var all=store.Scan(errors);if(errors.Count>0)throw new Exception(String.Join("\n",errors));
+    store.ReloadSettings();
+    var errors=new List<string>();var all=store.Scan(errors);
+    foreach(string error in errors)Diag.Log("Skipped mod during update: "+error);
     var old=all.SingleOrDefault(m=>m.Id==id);if(old==null||old.Version!=expectedVersion)throw new Exception("已安装版本发生变化，请刷新后重试。");
     if(!ModVersions.Newer(nextVersion,old.Version))throw new Exception("已安装相同或更高版本，无需更新。");
     var next=Extract(archive,stage);if(next.Id!=id||next.Version!=nextVersion)throw new Exception("更新包的模组 ID 或版本不匹配。");

@@ -9,5 +9,11 @@ assert call('state')['loadEnabled'];assert not call('global','off')['loadEnabled
 assert not call('toggle','test.mod','off')['mods'][0]['enabled'];assert call('toggle','test.mod','on')['mods'][0]['enabled'];assert call('state')['loadEnabled']
 call('global','invalid',ok=False);before=ini.read_bytes();call('toggle','unknown','on',ok=False);assert ini.read_bytes()==before
 ini.write_text('[Loader]\nEnabled=1\nGame=wrong.exe\nLibrary='+str(root/'AzurLuaHost.dll')+'\n',encoding='utf-16');before=ini.read_bytes();call('global','off',ok=False);assert ini.read_bytes()==before
+ini.unlink()
+for cmd in [('state',),('global','on')]:
+ state=call(*cmd);assert not state['loadEnabled'] and not state['loadAvailable'] and state['mods'][0]['enabled']
+assert not ini.exists()
+assert not call('toggle','test.mod','off')['mods'][0]['enabled']
+print('PASS pure mode still lists and configures mods while leaving the global loader off')
 print('PASS bridge load flag, preserved individual choices, module switches, invalid commands and foreign bootstrap rejection')
 print('Evidence:',root)
