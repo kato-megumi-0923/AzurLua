@@ -34,6 +34,8 @@ public:
     void* (*field_object)(const void*, void*) = nullptr;
     void (*field_set)(void*, const void*, void*) = nullptr;
     void (*field_static_set)(const void*, void*) = nullptr;
+    size_t (*field_offset)(const void*) = nullptr;
+    void (*gc_wbarrier)(void*, void*, void*) = nullptr;
     const char* (*method_name)(const void*) = nullptr;
     uint32_t (*method_flags)(const void*, uint32_t*) = nullptr;
     uint32_t (*method_count)(const void*) = nullptr;

@@ -7,6 +7,8 @@ Game game;
 bool Game::connect() {
     assembly = GetModuleHandleW(L"GameAssembly.dll"); if (!assembly) return false;
 #define API(member, symbol) member = reinterpret_cast<decltype(member)>(GetProcAddress(assembly, symbol)); if (!member) throw std::runtime_error("Missing " symbol)
+// 老版本运行库可能没有这些导出，缺了就退回到旧路径，不影响启动。
+#define OPTIONAL(member, symbol) member = reinterpret_cast<decltype(member)>(GetProcAddress(assembly, symbol))
     API(domain_get,"il2cpp_domain_get"); API(thread_attach,"il2cpp_thread_attach"); API(thread_detach,"il2cpp_thread_detach");
     API(domain_assemblies,"il2cpp_domain_get_assemblies"); API(assembly_image,"il2cpp_assembly_get_image");
     API(image_name,"il2cpp_image_get_name"); API(image_class_count,"il2cpp_image_get_class_count"); API(image_class,"il2cpp_image_get_class");
@@ -15,7 +17,7 @@ bool Game::connect() {
     API(enum_base,"il2cpp_class_enum_basetype"); API(class_type,"il2cpp_class_get_type"); API(class_from_type,"il2cpp_class_from_type");
     API(class_methods,"il2cpp_class_get_methods"); API(class_fields,"il2cpp_class_get_fields"); API(class_field,"il2cpp_class_get_field_from_name");
     API(field_name,"il2cpp_field_get_name"); API(field_type,"il2cpp_field_get_type"); API(field_flags,"il2cpp_field_get_flags");
-    API(field_object,"il2cpp_field_get_value_object"); API(field_set,"il2cpp_field_set_value"); API(field_static_set,"il2cpp_field_static_set_value");
+    API(field_object,"il2cpp_field_get_value_object"); API(field_set,"il2cpp_field_set_value");OPTIONAL(field_offset,"il2cpp_field_get_offset");OPTIONAL(gc_wbarrier,"il2cpp_gc_wbarrier_set_field"); API(field_static_set,"il2cpp_field_static_set_value");
     API(method_name,"il2cpp_method_get_name"); API(method_flags,"il2cpp_method_get_flags"); API(method_count,"il2cpp_method_get_param_count");
     API(method_param,"il2cpp_method_get_param"); API(method_return,"il2cpp_method_get_return_type"); API(method_class,"il2cpp_method_get_class");
     API(type_name,"il2cpp_type_get_name"); API(type_kind,"il2cpp_type_get_type"); API(type_byref,"il2cpp_type_is_byref"); API(free_memory,"il2cpp_free");
@@ -258,8 +260,15 @@ int set_field(lua_State* l) {
     if(flags&0x60)throw std::runtime_error("Cannot write readonly or literal fields");bool stat=(flags&0x10)!=0;
     if(stat!=value->is_class)throw std::runtime_error("Static/instance field mismatch");
     Arg storage;auto t=game.field_type(f);void* arg=argument(l,3,t,storage);auto c=game.class_from_type(t);
-    // Field setters take the address of reference values, unlike runtime_invoke arguments.
-    void* ref=arg;if(c&&!game.class_value(c))arg=&ref;
+    bool reference=c&&!game.class_value(c);
+    if(!stat&&reference&&game.field_offset&&game.gc_wbarrier){
+        // 实例引用字段直接按偏移写入并走写屏障。field_set_value 对引用类型到底要不要再取一次址，
+        // 各版本 libil2cpp 行为不一致（写错就是把栈地址塞进托管对象），这里绕开它。
+        auto obj=object(value);void* slot=static_cast<char*>(obj)+game.field_offset(f);
+        game.gc_wbarrier(obj,slot,arg);return 0;
+    }
+    // 静态引用字段沿用取地址的写法（现有模组走这条路且正常）；值类型字段两种写法等价。
+    void* ref=arg;if(reference)arg=&ref;
     if(stat)game.field_static_set(f,arg);else game.field_set(object(value),f,arg);return 0;
 }
 }
